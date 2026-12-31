@@ -1,0 +1,15 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Cinéma : tests</title><link rel="stylesheet" href="css/app.css"></head><body>
+<h2 id="sum">Tests en cours…</h2><ul id="list"></ul>
+<script type="module">
+const {results} = await import('./js/tests.js').catch(e => { sum.textContent = 'Erreur : ' + e.message; throw e; });
+const bad = results.filter(t => !t.ok).length;
+sum.textContent = bad ? `${bad} échec(s) sur ${results.length}` : `${results.length} tests réussis`;
+sum.className = bad ? 'ko' : 'ok';
+for (const t of results) {
+  const li = list.appendChild(document.createElement('li'));
+  li.textContent = (t.ok ? '✓ ' : '✗ ') + t.name + (t.ok ? '' : ' → ' + JSON.stringify(t.got));
+  li.className = t.ok ? 'ok' : 'ko';
+}
+</script></body></html>
