@@ -16,6 +16,7 @@ export async function getImage(path) {
   const r = await run('readonly', s => s.get(path));
   return r.result;
 }
+export const putImage = (path, data) => run('readwrite', s => s.put(data, path));
 export async function allImages() {
   const [keys, values] = await run('readonly', s => [s.getAllKeys(), s.getAll()]);
   return keys.result.map((name, i) => ({name, data: new Uint8Array(values.result[i])}));

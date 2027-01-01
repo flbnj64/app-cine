@@ -1,5 +1,6 @@
 import init from '../../vendor/sqlite3.mjs';
-import {applyAnchors, rankPeople, genreScore, tier, mean, SCALE} from '../core/scores.js';
+import {applyAnchors, toBase, rankPeople, genreScore, tier, mean, SCALE, FLOORS} from '../core/scores.js';
+import {placeNote} from '../core/duel.js';
 
 const DATA = ['setting', 'film', 'person', 'credit', 'film_genre', 'film_country', 'duel', 'recentre_log'];
 const CALC = ['calc_film', 'calc_person', 'calc_person_genre', 'calc_genre'];
@@ -51,6 +52,45 @@ function rebuild() {
   }
 }
 
+const nameKey = t => t.toLowerCase().replaceAll('œ', 'oe').replaceAll('æ', 'ae').normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '') || t;
+const run = (sql, bind) => db.exec({sql, bind});
+
+function save(f) {
+  if (!f.title) throw new Error('Le titre est obligatoire');
+  let id = f.id;
+  if (id == null) {
+    run('INSERT INTO film (title) VALUES (?)', [f.title]);
+    id = rows('SELECT last_insert_rowid()')[0][0];
+  }
+  run("UPDATE film SET title=?, release_year=?, viewing_year=?, poster=COALESCE(?, poster), updated_at=datetime('now') WHERE id=?",
+    [f.title, f.year, f.seen, f.poster ?? null, id]);
+  if (f.noteChanged) {
+    if (f.note == null) run('UPDATE film SET score_base=NULL, sigma=NULL, anchor=NULL WHERE id=?', [id]);
+    else {
+      const [[anchor]] = rows('SELECT anchor FROM film WHERE id=?', [id]);
+      if (anchor && f.note < FLOORS[anchor]) run('UPDATE film SET anchor=NULL WHERE id=?', [id]);
+      const all = rows('SELECT id, score_base, anchor FROM film WHERE score_base IS NOT NULL AND id<>?', [id]);
+      const base = new Map(all.map(r => [r[0], r[1]]));
+      const anchors = new Map(all.filter(r => r[2]).map(r => [r[0], r[2]]));
+      const {changes, sigma} = placeNote(base, id, toBase(f.note, id, base, anchors));
+      for (const [k, v] of changes) run('UPDATE film SET score_base=? WHERE id=?', [v, k]);
+      run('UPDATE film SET sigma=? WHERE id=?', [sigma, id]);
+    }
+  }
+  for (const t of ['credit', 'film_genre', 'film_country']) run(`DELETE FROM ${t} WHERE film_id=?`, [id]);
+  for (const role of ['director', 'actor'])
+    f[role + 's'].forEach((name, position) => {
+      const key = nameKey(name);
+      run('INSERT OR IGNORE INTO person (name, name_key, family_name) VALUES (?,?,?)', [name, key, name.split(' ').at(-1)]);
+      const [[person]] = rows('SELECT id FROM person WHERE name_key=?', [key]);
+      run('INSERT OR IGNORE INTO credit VALUES (?,?,?,?)', [id, person, role, position]);
+    });
+  f.genres.forEach((g, i) => add('film_genre', [id, g, i]));
+  f.countries.forEach((c, i) => add('film_country', [id, c, i]));
+  run('DELETE FROM person WHERE photo IS NULL AND nationality IS NULL AND id NOT IN (SELECT person_id FROM credit)');
+  return id;
+}
+
 function dump(tables) {
   let out = 'BEGIN;\n' + [...tables].reverse().map(t => `DELETE FROM ${t};\n`).join('');
   for (const t of tables) {
@@ -80,6 +120,11 @@ const ops = {
       rebuild();
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
+  },
+  save: film => {
+    db.exec('BEGIN');
+    try { const id = save(film); rebuild(); db.exec('COMMIT'); return id; }
+    catch (e) { db.exec('ROLLBACK'); throw e; }
   },
   dump: () => ({data: dump(DATA), calc: dump(CALC)}),
 };
