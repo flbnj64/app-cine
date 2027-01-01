@@ -1,7 +1,8 @@
 import {h, marquee, picture, panel} from '../ui/dom.js';
 import {COLORS} from '../ui/colors.js';
+import {suggester} from '../ui/suggest.js';
 
-let cache, display = 'large';
+let cache, display = 'large', selection = null;
 export const resetFilms = () => { cache = null; };
 export async function loadFilms(query) {
   if (cache) return cache;
@@ -33,7 +34,7 @@ const compare = sort => (a, b) => {
   return a.title.localeCompare(b.title, 'fr');
 };
 
-const family = f => f.tier == null ? 'À voir' : f.tier === 'SS' ? 'SS' : f.tier[0];
+export const family = f => f.tier == null ? 'À voir' : f.tier === 'SS' ? 'SS' : f.tier[0];
 const SECTIONS = {
   tiers: ['Tiers', f => [family(f)]],
   seen: ['Année de visionnage', f => f.score == null ? [] : [String(f.seen ?? 'Inconnue')]],
@@ -81,7 +82,8 @@ export function sortPanel(films, view, apply) {
 }
 
 export function displayPanel(refresh) {
-  panel((box, close) => box.append(...[['large', 'Grandes icônes'], ['small', 'Petites icônes'], ['list', 'Liste']]
+  panel((box, close) => box.append(h('button', {className: 'opt on', textContent: 'Sélectionner des films (ajouter un genre)',
+    onclick: () => { selection = new Set(); close(); refresh(); }}), ...[['large', 'Grandes icônes'], ['small', 'Petites icônes'], ['list', 'Liste']]
     .map(([k, label]) => h('button', {className: display === k ? 'opt on' : 'opt', textContent: label,
       onclick: () => { display = k; close(); refresh(); }}))));
 }
@@ -89,12 +91,13 @@ export function displayPanel(refresh) {
 function card(f, open) {
   const large = display === 'large';
   const poster = picture(f.poster, f.score == null ? 'bw' : '');
-  if (large) poster.append(h('span', {className: 'year', textContent: f.score == null ? '' : f.seen ?? 'Inconnue'}),
-    h('span', {className: 'score', textContent: f.score == null ? '' : note(f.score)}));
+  if (large) poster.append(h('span', {className: 'year', textContent: f.score == null ? '' : f.seen ?? 'Inconnue'}));
+  if (f.score != null) poster.append(h('span', {className: 'score', textContent: large ? (f.score / 10000).toFixed(4)
+    : (f.score < 100000 ? Math.min(f.score / 10000, 9.9) : 10).toFixed(1)}));
   const text = large ? [marquee(f.title, 'bold'), marquee(f.year ? `(${f.year})` : ''), marquee(f.directors.join(', '), 'italic')]
     : [marquee(f.year ? `${f.title} (${f.year})` : f.title)];
   const e = h('div', {className: 'card', onclick: () => open(f.id)}, poster,
-    ...(large ? [h('div', {className: 'info'}, ...text)] : text));
+    h('div', {className: 'info'}, ...text));
   e.style.setProperty('--tier', color(f));
   return e;
 }
@@ -109,37 +112,66 @@ function row(f, i, open) {
 }
 
 // Intitulé du groupe selon le tri principal.
-const group = (f, key) => key === 'score' ? f.tier ?? 'À voir'
+const group = (f, key) => key === 'score' ? family(f)
   : key === 'year' ? String(f.year ?? '?')
   : key === 'seen' ? (f.score == null ? 'À voir' : String(f.seen ?? 'Inconnue'))
   : /^[a-z]/i.test(f.title.normalize('NFKD')) ? f.title.normalize('NFKD')[0].toUpperCase() : '#';
 
 // Index latéral, comme dans Contacts : glisser pour sauter à un groupe.
-function scrubber(marks) {
+export function scrubber(marks) {
   const step = Math.ceil(marks.length / 26);
   const bubble = h('b', {className: 'bubble', hidden: true});
   const bar = h('div', {className: 'scrub'}, ...marks.filter((_, i) => i % step === 0)
     .map(m => h('span', {textContent: m.dataset.mark.replace('Inconnue', 'Inc.').replace('À voir', '∅')})));
+  let dragging = false, timer;
+  const hide = () => { clearTimeout(timer); bubble.hidden = true; };
   const jump = e => {
     const r = bar.getBoundingClientRect();
     const m = marks[Math.max(0, Math.min(marks.length - 1, Math.floor((e.clientY - r.top) / r.height * marks.length)))];
     bubble.textContent = m.dataset.mark;
     bubble.hidden = false;
+    clearTimeout(timer);
+    timer = setTimeout(hide, 500);
     m.scrollIntoView();
     requestAnimationFrame(() => m.scrollIntoView());
   };
-  bar.onpointerdown = e => { bar.setPointerCapture(e.pointerId); jump(e); };
-  bar.onpointermove = e => { if (!bubble.hidden) jump(e); };
-  bar.onpointerup = bar.onpointercancel = () => { bubble.hidden = true; };
+  bar.onpointerdown = e => { dragging = true; bar.setPointerCapture(e.pointerId); jump(e); };
+  bar.onpointermove = e => { if (dragging) jump(e); };
+  bar.onpointerup = bar.onpointercancel = bar.onlostpointercapture = () => { dragging = false; hide(); };
   return h('div', {}, bar, bubble);
 }
 
-export async function filmsView(query, view, open) {
+// Sélection multiple pour ajouter un genre.
+function selectionBar(films, genres, nodes, apply, refresh) {
+  const count = h('span');
+  const paint = () => {
+    count.textContent = `${selection.size} film(s)`;
+    nodes.forEach((n, id) => n.classList.toggle('picked', selection.has(id)));
+  };
+  nodes.forEach((n, id) => { n.onclick = () => { selection.delete(id) || selection.add(id); paint(); }; });
+  paint();
+  const button = (text, onclick) => h('button', {textContent: text, onclick});
+  return h('div', {className: 'selbar'}, count,
+    button('Tout', () => { films.forEach(f => selection.add(f.id)); paint(); }),
+    button('Genre…', () => {
+      if (!selection.size) return alert('Touche d’abord les films à compléter.');
+      panel((box, close) => box.append(h('p', {textContent: `Ajouter à ${selection.size} film(s) :`}),
+        suggester({pool: genres, start: genres, placeholder: 'Genre…', pick: genre => {
+          const ids = [...selection];
+          selection = null;
+          close();
+          apply(ids, genre);
+        }})));
+    }),
+    button('✕', () => { selection = null; refresh(); }));
+}
+
+export async function filmsView(query, view, open, apply, refresh) {
   const all = await loadFilms(query);
   if (!all.length) return [h('p', {textContent: 'Base vide : importe tes fichiers dans l’onglet Données.'})];
   const sort = view.sort ?? [['score', -1]];
   const films = all.filter(matches(view.filters ?? {})).sort(compare(sort));
-  const marks = [], items = [];
+  const marks = [], items = [], nodes = new Map();
   films.forEach((f, i) => {
     const label = group(f, sort[0][0]);
     if (marks.at(-1)?.dataset.mark !== label) {
@@ -148,8 +180,11 @@ export async function filmsView(query, view, open) {
       marks.push(m);
       items.push(m);
     }
-    items.push(display === 'list' ? row(f, i, open) : card(f, open));
+    const node = display === 'list' ? row(f, i, open) : card(f, open);
+    nodes.set(f.id, node);
+    items.push(node);
   });
   return [h('p', {className: 'muted', textContent: films.length + ' film(s)'}),
-    h('div', {className: display + ' films'}, ...items), marks.length > 1 && scrubber(marks)].filter(Boolean);
+    h('div', {className: display + ' films'}, ...items), marks.length > 1 && scrubber(marks),
+    selection && selectionBar(films, [...new Set(all.flatMap(f => f.genres))].sort((a, b) => a.localeCompare(b, 'fr')), nodes, apply, refresh)].filter(Boolean);
 }

@@ -5,6 +5,10 @@ import {h, forgetImages} from './ui/dom.js';
 import {filmsView, sortPanel, displayPanel, loadFilms, resetFilms} from './views/films.js';
 import {filmPage, anchorPanel} from './views/film.js';
 import {editForm} from './views/edit.js';
+import {peopleView, peopleSort, personPage, personEdit, peopleState} from './views/people.js';
+import {stats} from './views/data.js';
+import {duelView, duelState} from './views/duel.js';
+import {family} from './views/films.js';
 
 const $ = id => document.getElementById(id);
 const ICONS = {
@@ -13,6 +17,7 @@ const ICONS = {
   people: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-4 4-6 8-6s8 2 8 6',
   add: 'M12 5v14M5 12h14', display: 'M4 4h12v12H4zM19 8v11H8', filter: 'M3 5h18l-7 8v6l-4 2v-8z',
   save: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6', pencil: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
+  swap: 'M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7', refresh: 'M20 11a8 8 0 10-2 6M20 4v7h-7', undo: 'M9 5L4 10l5 5M4 10h10a6 6 0 010 12',
   anchor: 'M12 7a2 2 0 100-4 2 2 0 000 4zM12 7v14M5 13c0 5 4 8 7 8s7-3 7-8M8 11h8', data: 'M7 17a4 4 0 010-8 5 5 0 0110-1 4.5 4.5 0 011 9M9 21v-9M6 15l3-3 3 3M15 12v9M12 18l3 3 3-3',
   duel: 'M13 2L5 14h6l-1 8 8-12h-6z', export: 'M12 16V4M7 9l5-5 5 5M5 20h14', import: 'M12 4v12M7 11l5 5 5-5M5 20h14',
 };
@@ -35,8 +40,10 @@ const setting = async (key, value) => value === undefined
   ? (await query('SELECT value FROM setting WHERE key=?', [key]))[0]?.[0]
   : query('INSERT OR REPLACE INTO setting VALUES (?,?)', [key, String(value)]);
 const loadIndex = async () => {
-  index = (await query("SELECT 'film', id, title FROM film UNION ALL SELECT 'person', id, name FROM person"))
-    .map(([page, id, name]) => ({page, id, name, key: fold(name)}))
+  index = (await query(`SELECT 'film', id, title, release_year, tier FROM film LEFT JOIN calc_film ON film_id=id
+    UNION ALL SELECT 'person', id, name, NULL, NULL FROM person`))
+    .map(([page, id, name, year, tier]) => ({page, id, name, key: fold(name),
+      extra: page === 'film' ? ` (${year ?? '?'}/${tier ? family({tier}) : 'à voir'})` : ''}))
     .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
 };
 
@@ -49,8 +56,8 @@ function suggest() {
   const q = fold(search.value.trim());
   const found = q.length < 2 ? [] : index.filter(x => x.key.includes(q));
   $('found').hidden = !found.length;
-  $('found').replaceChildren(...found.map(x => h('li', {textContent: x.name + (x.page === 'person' ? ' · personne' : ''),
-    onclick: () => { search.value = ''; search.blur(); suggest(); nav.open(x.page, x.id); }})));
+  $('found').replaceChildren(...found.map(x => h('li', {onclick: () => { search.value = ''; search.blur(); suggest(); nav.open(x.page, x.id); }},
+    x.name + x.extra + ' ', h('i', {className: 'found-kind', textContent: x.page === 'person' ? 'personne' : 'film'}))));
 }
 
 function draw(entry, back, forward) {
@@ -61,6 +68,19 @@ function draw(entry, back, forward) {
   }
   if (entry.page === 'root' && entry.tab === 'data')
     right.push(button('export', prepare, 'Exporter'), button('import', () => $('pick').click(), 'Importer'));
+  if (entry.page === 'root' && entry.tab === 'people') {
+    left.push(button('swap', () => { peopleState.role = peopleState.role === 'director' ? 'actor' : 'director'; nav.refresh(); }, 'Réalisateurs ou acteurs'));
+    right.push(button('filter', () => peopleSort(query, entry.view, nav.view), 'Trier et filtrer'));
+  }
+  if (entry.page === 'root' && entry.tab === 'data') {
+    left.push(button('refresh', () => change('recentre', null, 'Recentrer les notes sur une moyenne de 5 ?'), 'Actualiser'));
+    left.push(button('undo', () => change('undoRecentre', null, 'Annuler le dernier recentrage ?'), 'Annuler le recentrage'));
+  }
+  if (entry.page === 'root' && entry.tab === 'duel') {
+    left.push(button('undo', () => change('undoDuel'), 'Annuler le duel'));
+    right.push(button('swap', () => { duelState.mode = duelState.mode === 'random' ? 'optimal' : 'random'; nav.refresh(); }, 'Mode adversaire'));
+  }
+  if (entry.page === 'person') right.push(button('pencil', () => personEdit(query, entry.id, p => change('person', p)), 'Modifier'));
   if (entry.page === 'film') right.push(button('anchor', () => anchor(entry.id), 'Ancrer'),
     button('pencil', () => nav.open('edit', entry.id), 'Modifier'));
   if (entry.page === 'edit' || (entry.tab === 'add' && entry.page === 'root'))
@@ -75,13 +95,14 @@ async function content(entry) {
   if (entry.page === 'film') return filmPage(query, entry.id, id => nav.open('person', id));
   if (entry.page === 'edit' || (entry.tab === 'add' && entry.page === 'root'))
     return [await editForm(query, entry.id, ok => { $('save').disabled = !ok; })];
-  if (entry.page === 'person') {
-    const [[name]] = await query('SELECT name FROM person WHERE id=?', [entry.id]);
-    return [h('h2', {textContent: name})];
-  }
-  if (entry.tab === 'data') return dataPage();
-  if (entry.tab !== 'films') return [h('p', {className: 'muted', textContent: 'Arrive dans un prochain lot.'})];
-  return filmsView(query, entry.view, id => nav.open('film', id));
+  if (entry.page === 'person') return personPage(query, entry.id, id => nav.open('film', id));
+  if (entry.tab === 'data') return [...await dataPage(), ...await stats(query, nav.refresh)];
+  if (entry.tab === 'people') return peopleView(query, entry.view, id => nav.open('person', id));
+  if (entry.tab === 'duel') return duelView(query, call, async done => {
+    if (done) { await setting('changed_at', Date.now()); resetFilms(); }
+    nav.refresh();
+  });
+  return filmsView(query, entry.view, id => nav.open('film', id), (ids, genre) => change('genre', {ids, genre}), nav.refresh);
 }
 
 async function saveFilm(entry) {
@@ -93,6 +114,18 @@ async function saveFilm(entry) {
     await loadIndex();
     if (entry.page === 'edit') nav.back(); else nav.open('film', id);
   } catch (e) { alert('Enregistrement impossible : ' + e.message); }
+}
+
+async function change(op, args, question) {
+  if (question && !confirm(question)) return;
+  try {
+    await call(op, args);
+    await setting('changed_at', Date.now());
+    resetFilms();
+    forgetImages();
+    await loadIndex();
+    nav.refresh();
+  } catch (e) { alert(e.message); }
 }
 
 async function anchor(id) {

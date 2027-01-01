@@ -1,6 +1,7 @@
 import init from '../../vendor/sqlite3.mjs';
 import {applyAnchors, toBase, rankPeople, genreScore, tier, mean, SCALE, FLOORS} from '../core/scores.js';
-import {placeNote} from '../core/duel.js';
+import {placeNote, duelResult} from '../core/duel.js';
+import {recentre} from '../core/recentre.js';
 
 const DATA = ['setting', 'film', 'person', 'credit', 'film_genre', 'film_country', 'duel', 'recentre_log'];
 const CALC = ['calc_film', 'calc_person', 'calc_person_genre', 'calc_genre'];
@@ -91,6 +92,47 @@ function save(f) {
   return id;
 }
 
+function tx(work) {
+  db.exec('BEGIN');
+  try { const out = work(); rebuild(); db.exec('COMMIT'); return out; }
+  catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
+function duel({winner, loser}) {
+  const films = rows('SELECT id, score_base, sigma, last_duel FROM film WHERE score_base IS NOT NULL')
+    .map(([id, base, sigma, last]) => ({id, base, sigma: sigma ?? 0.25, last}));
+  const changes = duelResult(films, winner, loser);
+  const undo = films.filter(f => changes.has(f.id)).map(f => [f.id, f.base, f.sigma, f.last]);
+  run('INSERT INTO duel (film_a, film_b, winner, undo) VALUES (?,?,?,?)', [winner, loser, winner, JSON.stringify(undo)]);
+  const [[seq]] = rows('SELECT last_insert_rowid()');
+  for (const [id, c] of changes) run('UPDATE film SET score_base=?, sigma=? WHERE id=?', [c.base, c.sigma, id]);
+  run('UPDATE film SET last_duel=? WHERE id IN (?,?)', [seq, winner, loser]);
+}
+
+function undoLast(table) {
+  const [row] = rows(`SELECT id, undo FROM ${table} ORDER BY id DESC LIMIT 1`);
+  if (!row) throw new Error('Rien à annuler');
+  const undo = JSON.parse(row[1]);
+  if (table === 'duel')
+    for (const [id, base, sigma, last] of undo) run('UPDATE film SET score_base=?, sigma=?, last_duel=? WHERE id=?', [base, sigma, last, id]);
+  else {
+    for (const [id, base] of undo.base) run('UPDATE film SET score_base=? WHERE id=?', [base, id]);
+    run("UPDATE setting SET value=? WHERE key='director_floor'", [String(undo.floor)]);
+  }
+  run(`DELETE FROM ${table} WHERE id=?`, [row[0]]);
+}
+
+function recentreAll() {
+  const base = new Map(rows('SELECT id, score_base FROM film WHERE score_base IS NOT NULL'));
+  const floor = +rows("SELECT value FROM setting WHERE key='director_floor'")[0][0];
+  const next = recentre(base, floor);
+  if (!next.changed) return false;
+  run('INSERT INTO recentre_log (undo) VALUES (?)', [JSON.stringify({floor, base: [...base]})]);
+  for (const [id, v] of next.base) run('UPDATE film SET score_base=? WHERE id=?', [v, id]);
+  run("UPDATE setting SET value=? WHERE key='director_floor'", [String(next.floor)]);
+  return true;
+}
+
 function dump(tables) {
   let out = 'BEGIN;\n' + [...tables].reverse().map(t => `DELETE FROM ${t};\n`).join('');
   for (const t of tables) {
@@ -126,6 +168,14 @@ const ops = {
     try { const id = save(film); rebuild(); db.exec('COMMIT'); return id; }
     catch (e) { db.exec('ROLLBACK'); throw e; }
   },
+  duel: a => tx(() => duel(a)),
+  genre: ({ids, genre}) => tx(() => ids.forEach(id => run(
+    'INSERT OR IGNORE INTO film_genre VALUES (?,?,(SELECT COALESCE(MAX(position)+1,0) FROM film_genre WHERE film_id=?))',
+    [id, genre, id]))),
+  undoDuel: () => tx(() => undoLast('duel')),
+  recentre: () => tx(recentreAll),
+  undoRecentre: () => tx(() => undoLast('recentre_log')),
+  person: p => run('UPDATE person SET photo=COALESCE(?, photo), nationality=? WHERE id=?', [p.photo, p.nationality, p.id]),
   dump: () => ({data: dump(DATA), calc: dump(CALC)}),
 };
 onmessage = async ({data: {id, op, args}}) => {

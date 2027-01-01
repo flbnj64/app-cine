@@ -23,7 +23,7 @@ export async function filmPage(query, id, openPerson) {
   if (f.score != null) hero.append(h('span', {className: 'year', textContent: f.seen ?? 'Inconnue'}));
   const head = h('div', {className: 'head'},
     h('div', {className: 'grow'}, marquee(f.year ? `${f.title} (${f.year})` : f.title, 'big')),
-    h('div', {className: 'mark'}, h('b', {textContent: note(f.score)}),
+    h('div', {className: 'mark'}, h('b', {textContent: f.score == null ? '–' : (f.score / 10000).toFixed(4)}),
       h('i', {textContent: f.rank ? `(${f.rank}e)` : 'à voir'})));
   head.style.setProperty('--tier', color(f));
   return [hero, head,
