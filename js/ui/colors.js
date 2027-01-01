@@ -1,0 +1,2 @@
+// Couleurs de l'Excel
+export const COLORS = {"SS": "#00FFFF", "S+": "#1E8E3E", "S": "#3FA34D", "S-": "#6DBE6B", "A+": "#A5D65A", "A": "#C4E27A", "A-": "#DDEB95", "B+": "#F7E26B", "B": "#F9CF5C", "B-": "#F8BC57", "C+": "#F5A645", "C": "#EE8F3F", "C-": "#E97A3C", "D+": "#E36A3B", "D": "#DD5A3A", "D-": "#D14C36", "E+": "#C74232", "E": "#BF3B30", "E-": "#AE3129", "F+": "#9D2723", "F": "#8B1E1E", "F-": "#6E1414"};

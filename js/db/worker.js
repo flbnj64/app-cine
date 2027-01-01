@@ -73,6 +73,14 @@ const ops = {
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   },
+  anchor: ({id, level}) => {
+    db.exec('BEGIN');
+    try {
+      db.exec({sql: "UPDATE film SET anchor=?, updated_at=datetime('now') WHERE id=?", bind: [level, id]});
+      rebuild();
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+  },
   dump: () => ({data: dump(DATA), calc: dump(CALC)}),
 };
 onmessage = async ({data: {id, op, args}}) => {

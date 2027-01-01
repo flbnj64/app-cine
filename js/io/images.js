@@ -12,6 +12,10 @@ export const replaceImages = files => run('readwrite', s => {
   s.clear();
   for (const f of files) s.put(f.data.slice().buffer, f.name);
 });
+export async function getImage(path) {
+  const r = await run('readonly', s => s.get(path));
+  return r.result;
+}
 export async function allImages() {
   const [keys, values] = await run('readonly', s => [s.getAllKeys(), s.getAll()]);
   return keys.result.map((name, i) => ({name, data: new Uint8Array(values.result[i])}));

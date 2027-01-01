@@ -17,6 +17,7 @@ export function createHistory(show) {
     open(page, id) { api.push({tab: stack[i].tab, page, id, view: {}}); },
     back() { if (i > 0) { save(); i--; display(); } },
     forward() { if (i < stack.length - 1) { save(); i++; display(); } },
+    view(view) { api.push({...stack[i], view, scroll: 0}); },
     refresh: () => display(),
   };
   return api;

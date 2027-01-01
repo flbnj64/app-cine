@@ -1,21 +1,20 @@
 import {createHistory} from './history.js';
 import {readZip, writeZip} from './io/zip.js';
 import {replaceImages, allImages} from './io/images.js';
+import {h, forgetImages} from './ui/dom.js';
+import {filmsView, sortPanel, displayPanel, loadFilms, resetFilms} from './views/films.js';
+import {filmPage, anchorPanel} from './views/film.js';
 
 const $ = id => document.getElementById(id);
 const ICONS = {
   back: 'M15 5l-7 7 7 7', forward: 'M9 5l7 7-7 7',
   films: 'M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4',
   people: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-4 4-6 8-6s8 2 8 6',
-  add: 'M12 5v14M5 12h14', data: 'M7 17a4 4 0 010-8 5 5 0 0110-1 4.5 4.5 0 011 9M9 21v-9M6 15l3-3 3 3M15 12v9M12 18l3 3 3-3',
+  add: 'M12 5v14M5 12h14', display: 'M4 4h12v12H4zM19 8v11H8', filter: 'M3 5h18l-7 8v6l-4 2v-8z',
+  anchor: 'M12 7a2 2 0 100-4 2 2 0 000 4zM12 7v14M5 13c0 5 4 8 7 8s7-3 7-8M8 11h8', data: 'M7 17a4 4 0 010-8 5 5 0 0110-1 4.5 4.5 0 011 9M9 21v-9M6 15l3-3 3 3M15 12v9M12 18l3 3 3-3',
   duel: 'M13 2L5 14h6l-1 8 8-12h-6z', export: 'M12 16V4M7 9l5-5 5 5M5 20h14', import: 'M12 4v12M7 11l5 5 5-5M5 20h14',
 };
 const TABS = [['films', 'Films'], ['people', 'Personnes'], ['add', 'Ajouter'], ['data', 'Données'], ['duel', 'Combat']];
-const h = (tag, props = {}, ...children) => {
-  const e = Object.assign(document.createElement(tag), props);
-  e.append(...children);
-  return e;
-};
 
 const worker = new Worker(new URL('db/worker.js', import.meta.url), {type: 'module'});
 const waiting = new Map();
@@ -53,33 +52,41 @@ function suggest() {
 }
 
 function draw(entry, back, forward) {
-  const right = entry.tab === 'data' && entry.page === 'root'
-    ? [button('export', prepare, 'Exporter'), button('import', () => $('pick').click(), 'Importer')] : [];
-  $('bar').replaceChildren(button('back', nav.back, 'Précédent', {disabled: !back}), search, ...right,
+  const left = [], right = [];
+  if (entry.page === 'root' && entry.tab === 'films') {
+    left.push(button('display', () => displayPanel(nav.refresh), 'Affichage'));
+    right.push(button('filter', async () => sortPanel(await loadFilms(query), entry.view, nav.view), 'Trier et filtrer'));
+  }
+  if (entry.page === 'root' && entry.tab === 'data')
+    right.push(button('export', prepare, 'Exporter'), button('import', () => $('pick').click(), 'Importer'));
+  if (entry.page === 'film') right.push(button('anchor', () => anchor(entry.id), 'Ancrer'));
+  $('bar').replaceChildren(button('back', nav.back, 'Précédent', {disabled: !back}), ...left, search, ...right,
     button('forward', nav.forward, 'Suivant', {disabled: !forward}));
   $('tabs').replaceChildren(...TABS.map(([t, label]) =>
     button(t, () => nav.tab(t), label, {className: t === entry.tab ? 'on' : ''})));
 }
 
-const line = (left, right, onclick) => h('li', {className: 'row', onclick}, h('span', {textContent: left}),
-  h('span', {className: 'muted', textContent: right}));
-const note = s => s == null ? 'à voir' : (s / 10000).toFixed(2);
-
 async function content(entry) {
-  if (entry.page === 'film') {
-    const [[title, score]] = await query('SELECT title, score FROM film LEFT JOIN calc_film ON film_id=id WHERE id=?', [entry.id]);
-    return [h('h2', {textContent: title}), h('p', {textContent: note(score)})];
-  }
+  if (entry.page === 'film') return filmPage(query, entry.id, id => nav.open('person', id));
   if (entry.page === 'person') {
     const [[name]] = await query('SELECT name FROM person WHERE id=?', [entry.id]);
     return [h('h2', {textContent: name})];
   }
   if (entry.tab === 'data') return dataPage();
   if (entry.tab !== 'films') return [h('p', {className: 'muted', textContent: 'Arrive dans un prochain lot.'})];
-  const films = await query('SELECT id, title, score, tier FROM film LEFT JOIN calc_film ON film_id=id ORDER BY score DESC NULLS LAST, title');
-  if (!films.length) return [h('p', {textContent: 'Base vide : importe tes fichiers dans l’onglet Données.'})];
-  return [h('ul', {}, ...films.map(([id, title, score, tier]) =>
-    line(title, `${tier ?? ''} ${note(score)}`, () => nav.open('film', id))))];
+  return filmsView(query, entry.view, id => nav.open('film', id));
+}
+
+async function anchor(id) {
+  const film = (await loadFilms(query)).find(f => f.id === id);
+  anchorPanel(film, async level => {
+    try {
+      await call('anchor', {id, level});
+      await setting('changed_at', Date.now());
+      resetFilms();
+      nav.refresh();
+    } catch (e) { alert('Ancre impossible : ' + e.message); }
+  });
 }
 
 async function show(entry, back, forward) {
@@ -147,6 +154,8 @@ $('pick').onchange = async () => {
     if (sql) { await call('import', {sql: await sql.text()}); await setting('changed_at', Date.now()); }
     if (images) await replaceImages(images);
     await loadIndex();
+    resetFilms();
+    forgetImages();
     alert('Import terminé.');
   } catch (e) { alert('Import impossible : ' + e.message); }
   nav.refresh();
