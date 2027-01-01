@@ -14,41 +14,53 @@ export function gain(a, b) { // a, b : {base, sigma}
   return (a.sigma ** 4 + b.sigma ** 4) / c2 * pdf(t) ** 2 / (cdf(t) * cdf(-t));
 }
 
-// films : [{id, base, sigma, last}] notés ; recent : Set des paires récentes
-export function pickDuel(films, {seq = 0, recent = new Set(), exclude = new Set(), mode = 'random', random = Math.random} = {}) {
+const SPREAD = 20; // écart type en places : 95 % des adversaires à ±40
+
+// films : [{id, base, sigma}] ; recent : paires déjà vues ; exclude : derniers films montrés
+export function pickDuel(films, {recent = new Set(), exclude = new Set(), mode = 'random', random = Math.random} = {}) {
   const ranked = [...films].sort((a, b) => b.base - a.base);
-  const order = films.map(f => ({f, r: random()})).sort((a, b) => b.f.sigma - a.f.sigma || a.r - b.r).map(x => x.f);
-  const rested = order.filter(f => !f.last || seq - f.last >= 20);
-  for (const focal of [...rested, ...order].filter(f => !exclude.has(f.id))) {
+  const free = ranked.filter(f => !exclude.has(f.id)).map(f => ({f, r: random()}));
+  // Aléatoire : tirage uniforme. Optimal : le film le plus incertain d’abord.
+  free.sort((a, b) => (mode === 'optimal' ? b.f.sigma - a.f.sigma : 0) || a.r - b.r);
+  for (const {f: focal} of free) {
     const i = ranked.indexOf(focal);
-    const near = ranked.slice(Math.max(0, i - 20), i + 21).filter(o => o !== focal && !exclude.has(o.id)
+    const near = ranked.map((o, j) => ({o, d: j - i})).filter(({o, d}) => d && !exclude.has(o.id)
       && !(o.base === focal.base && (o.base === 0 || o.base === TEN))
-      && !recent.has(pairKey(o.id, focal.id)));
+      && !recent.has(pairKey(o.id, focal.id)) && (mode !== 'optimal' || Math.abs(d) <= 2 * SPREAD));
     if (!near.length) continue;
-    const other = mode === 'optimal'
-      ? near.reduce((m, o) => gain(focal, o) > gain(focal, m) ? o : m)
-      : near[Math.floor(random() * near.length)];
-    return [focal, other];
+    if (mode === 'optimal') return [focal, near.reduce((m, x) => gain(focal, x.o) > gain(focal, m.o) ? x : m).o];
+    const weights = near.map(({d}) => Math.exp(-d * d / (2 * SPREAD ** 2)));
+    let at = random() * weights.reduce((x, y) => x + y, 0);
+    const k = weights.findIndex(w => (at -= w) <= 0);
+    return [focal, near[k < 0 ? near.length - 1 : k].o];
   }
-  // Très petite base : on lève l’exclusion plutôt que de ne rien proposer.
-  return exclude.size ? pickDuel(films, {seq, recent, mode, random}) : null;
+  return exclude.size ? pickDuel(films, {recent, mode, random}) : null;
 }
 
-// Retourne les seuls films modifiés : Map id -> {base, sigma}
+/* Mise à jour de type Elo (TrueSkill amorti). Ordre respecté : les notes ne bougent pas.
+   Surprise : chaque film bouge selon sa propre incertitude et l’ampleur de la surprise. */
 export function duelResult(films, winnerId, loserId) {
   const all = new Map(films.map(f => [f.id, f]));
   const w = all.get(winnerId), l = all.get(loserId), out = new Map();
   const set = (f, base, sigma) => out.set(f.id, {base, sigma: clip(sigma)});
+  const c2 = 2 * BETA ** 2 + w.sigma ** 2 + l.sigma ** 2, c = Math.sqrt(c2);
+  const t = Math.max(-5, (w.base - l.base) / SCALE / c), v = pdf(t) / cdf(t);
   if (w.base >= l.base) {
-    const c2 = 2 * BETA ** 2 + w.sigma ** 2 + l.sigma ** 2, t = (w.base - l.base) / SCALE / Math.sqrt(c2);
-    const v = pdf(t) / cdf(t), k = v * (v + t);
+    const k = v * (v + t);
     for (const f of [w, l]) set(f, f.base, Math.sqrt(f.sigma ** 2 * (1 - f.sigma ** 2 * k / c2)));
     return out;
   }
-  const up = (f, add, base = f.base) => set(f, base, Math.sqrt(f.sigma ** 2 + add));
-  const add = 0.15 ** 2 + ((l.base - w.base) / SCALE / 2) ** 2;
-  up(w, add, l.base);
-  up(l, add, w.base);
+  const taken = new Set(films.filter(f => f !== w && f !== l).map(f => f.base));
+  const moved = (f, sign) => {
+    const step = Math.min(0.75, 0.5 * f.sigma ** 2 / c * v);
+    let x = Math.min(TEN - 1, Math.max(1, Math.round(f.base + sign * step * SCALE)));
+    while (taken.has(x)) x += sign;
+    taken.add(x);
+    set(f, x, Math.sqrt(f.sigma ** 2 + 0.15 ** 2 + (step / 2) ** 2));
+  };
+  moved(w, 1);
+  moved(l, -1);
+  const up = (f, add) => set(f, f.base, Math.sqrt(f.sigma ** 2 + add));
   films.filter(f => f.base > w.base && f.base < l.base).forEach(f => up(f, 0.06 ** 2));
   const sorted = [...films].sort((a, b) => a.base - b.base);
   [...sorted.filter(f => f.base > l.base).slice(0, 10), ...sorted.filter(f => f.base < w.base).slice(-10)]

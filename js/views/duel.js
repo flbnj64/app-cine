@@ -1,55 +1,105 @@
 import {h, picture, marquee} from '../ui/dom.js';
-import {loadFilms, note} from './films.js';
+import {loadFilms} from './films.js';
 import {pickDuel} from '../core/duel.js';
 
-// recent : les 6 derniers films montrés ; current : duel en attente de réponse.
-export const duelState = {mode: 'random', recent: null, current: null};
-const seen = ids => { duelState.recent = [...duelState.recent, ...ids].slice(-6); duelState.current = null; };
+// Les duels défilent comme des « reels » et restent en mémoire tant que l’app est ouverte.
+export const duelState = {mode: 'random', slides: null, at: 0};
 
-export async function duelView(query, call, saved, next) {
-  const films = (await query('SELECT id, score_base, sigma, last_duel FROM film WHERE score_base IS NOT NULL'))
-    .map(([id, base, sigma, last]) => ({id, base, sigma: sigma ?? 0.25, last}));
-  const past = await query('SELECT film_a, film_b, id FROM duel ORDER BY id DESC LIMIT 100');
-  duelState.recent ??= past.slice(0, 3).reverse().flatMap(([a, b]) => [a, b]);
-  let pair = duelState.current?.map(id => films.find(f => f.id === id));
-  if (!pair?.every(Boolean)) {
-    pair = pickDuel(films, {seq: (past[0]?.[2] ?? 0) + 1, mode: duelState.mode, exclude: new Set(duelState.recent),
-      recent: new Set(past.map(([a, b]) => a < b ? `${a}-${b}` : `${b}-${a}`))});
-    if (pair && Math.random() < 0.5) pair.reverse();
-    duelState.current = pair?.map(f => f.id);
-  }
-  if (!pair) return [h('p', {textContent: 'Il faut au moins deux films notés.'})];
-  const all = await loadFilms(query);
-  let busy = false, done = false;
-  const marks = [h('b', {className: 'reveal'}), h('b', {className: 'reveal'})];
-  const choose = async i => {
-    if (busy || done) return;
-    busy = true;
-    try {
-      const scores = pair.map(p => all.find(f => f.id === p.id).score);
-      await call('duel', {winner: pair[i].id, loser: pair[1 - i].id});
-      done = true;
-      seen(pair.map(p => p.id));
-      await saved();
-      marks.forEach((m, k) => { m.textContent = '★ ' + note(scores[k]); m.classList.add('show'); });
-      cards[i].classList.add('win');
-      cards[1 - i].classList.add('lose');
-      button.textContent = 'Suivant';
-      button.classList.add('ready');
-    } catch (e) { alert('Duel non enregistré : ' + e.message); }
-    busy = false;
+const text = s => (s / 10000).toFixed(4);
+// Compteur rotatif : une colonne de chiffres par position.
+function counter(from) {
+  const box = h('b', {className: 'counter'});
+  const strip = c => {
+    if (!/\d/.test(c)) return h('span', {textContent: c});
+    const e = h('i', {}, ...[...'0123456789'].map(d => h('em', {textContent: d})));
+    e.style.transform = `translateY(-${c}em)`;
+    return h('span', {className: 'digit'}, e);
   };
-  const cards = pair.map((p, i) => {
-    const f = all.find(x => x.id === p.id);
-    return h('div', {className: 'card fighter f' + i, onclick: () => choose(i)}, picture(f.poster, 'tall'),
-      marquee(f.title, 'bold'), h('div', {textContent: f.year ? `(${f.year})` : ''}),
-      marquee(f.directors.join(', '), 'italic'), marks[i]);
+  const width = 7;
+  box.append('★ ', ...[...text(from).padStart(width)].map(strip));
+  box.roll = to => [...text(to).padStart(width)].forEach((c, i) => {
+    const e = box.children[i].firstChild;
+    if (/\d/.test(c) && e?.style) e.style.transform = `translateY(-${c}em)`;
   });
-  const button = h('button', {className: 'skip', textContent: 'Passer', onclick: () => {
-    if (busy) return;
-    if (!done) seen(pair.map(p => p.id));
-    next();
-  }});
-  return [h('p', {className: 'muted', textContent: `Lequel préfères-tu ? Adversaire ${duelState.mode === 'random' ? 'aléatoire' : 'optimal'}.`}),
-    h('div', {className: 'large arena'}, ...cards, h('i', {className: 'vs', textContent: '⚡'})), button];
+  return box;
+}
+
+export async function duelView(query, call, saved) {
+  const all = await loadFilms(query), byId = new Map(all.map(f => [f.id, f]));
+  const past = await query('SELECT film_a, film_b FROM duel ORDER BY id DESC LIMIT 100');
+  duelState.slides = (duelState.slides ?? []).filter(s => s.pair.every(id => byId.get(id)?.score != null));
+  duelState.at = Math.min(duelState.at, Math.max(0, duelState.slides.length - 1));
+  const reel = h('div', {className: 'reel'});
+  let busy = false;
+
+  const generate = async () => {
+    const films = (await query('SELECT id, score_base, sigma FROM film WHERE score_base IS NOT NULL'))
+      .map(([id, base, sigma]) => ({id, base, sigma: sigma ?? 0.25}));
+    const shown = [...past.slice(0, 3).reverse(), ...duelState.slides.map(s => s.pair)];
+    const pair = pickDuel(films, {mode: duelState.mode, exclude: new Set(shown.slice(-3).flat()),
+      recent: new Set(shown.slice(-100).map(([a, b]) => a < b ? `${a}-${b}` : `${b}-${a}`))});
+    if (!pair) return null;
+    if (Math.random() < 0.5) pair.reverse();
+    const slide = {pair: pair.map(f => f.id), result: null};
+    duelState.slides.push(slide);
+    return slide;
+  };
+
+  const draw = slide => {
+    const films = slide.pair.map(id => byId.get(id));
+    const marks = films.map(() => h('div', {className: 'reveal'}));
+    const cards = films.map((f, i) => h('div', {className: 'card fighter f' + i, onclick: () => choose(i)},
+      picture(f.poster, 'tall'), marquee(f.title, 'bold'), h('div', {textContent: f.year ? `(${f.year})` : ''}),
+      marquee(f.directors.join(', '), 'italic'), marks[i]));
+    const show = (result, animate) => {
+      cards.forEach((card, i) => {
+        const [before, after] = result.scores[i], delta = after - before;
+        const number = counter(animate ? before : after);
+        marks[i].replaceChildren(number, h('small', {className: delta > 0 ? 'ok' : delta < 0 ? 'ko' : 'muted',
+          textContent: delta ? (delta > 0 ? '+' : '−') + text(Math.abs(delta)) : '='}));
+        marks[i].classList.add('show');
+        card.classList.add(i === result.win ? 'win' : 'lose');
+        if (animate) setTimeout(() => number.roll(after), 80);
+      });
+    };
+    const choose = async i => {
+      if (busy || slide.result) return;
+      busy = true;
+      try {
+        const now = async () => Promise.all(slide.pair.map(async id =>
+          (await query('SELECT score FROM calc_film WHERE film_id=?', [id]))[0][0]));
+        const before = await now();
+        await call('duel', {winner: slide.pair[i], loser: slide.pair[1 - i]});
+        const after = await now();
+        slide.result = {win: i, scores: before.map((b, k) => [b, after[k]])};
+        await saved();
+        show(slide.result, true);
+        await new Promise(r => setTimeout(r, 700));
+        node.nextElementSibling?.scrollIntoView({behavior: 'smooth'});
+      } catch (e) { alert('Duel non enregistré : ' + e.message); }
+      busy = false;
+    };
+    const node = h('section', {className: 'slide'},
+      h('p', {className: 'muted', textContent: `Lequel préfères-tu ? ${duelState.mode === 'random' ? 'Aléatoire' : 'Optimal'} · glisse pour passer`}),
+      h('div', {className: 'large arena'}, ...cards, h('i', {className: 'vs', textContent: '⚡'})));
+    if (slide.result) show(slide.result, false);
+    return node;
+  };
+
+  // Toujours un duel d’avance sous celui qu’on regarde.
+  const watch = new IntersectionObserver(entries => entries.forEach(async e => {
+    if (!e.isIntersecting) return;
+    const i = [...reel.children].indexOf(e.target);
+    duelState.at = i;
+    if (i === reel.children.length - 1) {
+      const next = await generate();
+      if (next) add(next);
+    }
+  }), {root: reel, threshold: 0.6});
+  const add = slide => { const node = draw(slide); reel.append(node); watch.observe(node); };
+
+  if (!duelState.slides.length && !await generate()) return [h('p', {textContent: 'Il faut au moins deux films notés.'})];
+  duelState.slides.forEach(add);
+  requestAnimationFrame(() => { reel.scrollTop = duelState.at * reel.clientHeight; });
+  return [reel];
 }

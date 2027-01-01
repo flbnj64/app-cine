@@ -34,6 +34,12 @@ CREATE TABLE person (
   tmdb_id     INTEGER
 );
 
+CREATE TABLE person_country (
+  person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  code TEXT NOT NULL CHECK (length(code) = 2), position INTEGER NOT NULL,
+  PRIMARY KEY (person_id, code)
+);
+
 CREATE TABLE credit (
   film_id   INTEGER NOT NULL REFERENCES film(id) ON DELETE CASCADE,
   person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,

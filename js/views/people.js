@@ -1,7 +1,7 @@
 import {h, marquee, picture, panel} from '../ui/dom.js';
 import {loadFilms, note, country, scrubber} from './films.js';
 import {putImage} from '../io/images.js';
-import {shrink} from './edit.js';
+import {shrink, editor, allCountries} from './edit.js';
 
 export const peopleState = {role: 'director'};
 const ROLE = {director: 'Réalisateur', actor: 'Acteur'};
@@ -14,10 +14,12 @@ async function list(query, role) {
     films.forEach(f => f[key].forEach(n => (m.get(n) ?? m.set(n, []).get(n)).push(f)));
     return m;
   };
-  const own = byName(role + 's');
+  const own = byName(role + 's'), nats = new Map();
+  for (const [p, c] of await query('SELECT person_id, code FROM person_country ORDER BY position'))
+    (nats.get(p) ?? nats.set(p, []).get(p)).push(c);
   return (await query(`SELECT p.id, name, family_name, nationality, photo, n_films, score FROM person p
     JOIN calc_person c ON c.person_id=p.id WHERE role=?`, [role])).map(([id, name, family, nat, photo, n, score]) =>
-    ({id, name, family, nat, photo, n, score, films: (own.get(name) ?? []).toSorted((a, b) => (b.score ?? -1) - (a.score ?? -1))}));
+    ({id, name, family, nats: nats.get(id) ?? [], photo, n, score, films: (own.get(name) ?? []).toSorted((a, b) => (b.score ?? -1) - (a.score ?? -1))}));
 }
 
 export const favorites = async query =>
@@ -26,7 +28,7 @@ export const favorites = async query =>
 export async function peopleView(query, view, open) {
   const fav = await favorites(query);
   const {key = 'score', dir = -1, nats = [], only = false} = view;
-  const people = (await list(query, peopleState.role)).filter(p => (!nats.length || nats.includes(p.nat)) && (!only || fav.has(p.id)));
+  const people = (await list(query, peopleState.role)).filter(p => (!nats.length || p.nats.some(c => nats.includes(c))) && (!only || fav.has(p.id)));
   people.sort((a, b) => {
     if (key === 'family') return dir * a.family.localeCompare(b.family, 'fr');
     const x = a[key], y = b[key];
@@ -56,7 +58,7 @@ export async function peopleView(query, view, open) {
 
 export async function peopleSort(query, view, apply) {
   const next = {key: 'score', dir: -1, nats: [], only: false, ...structuredClone(view)};
-  const nats = (await query('SELECT nationality, COUNT(*) FROM person WHERE nationality IS NOT NULL GROUP BY 1 ORDER BY 2 DESC')).map(r => r[0]);
+  const nats = (await query('SELECT code, COUNT(*) FROM person_country GROUP BY 1 ORDER BY 2 DESC')).map(r => r[0]);
   panel((box, close) => {
     const done = v => { close(); apply(v); };
     box.append(h('button', {className: 'opt on', textContent: 'Tout réinitialiser', onclick: () => done({})}),
@@ -73,7 +75,8 @@ export async function peopleSort(query, view, apply) {
 }
 
 export async function personPage(query, id, openFilm) {
-  const [[name, photo, nat]] = await query('SELECT name, photo, nationality FROM person WHERE id=?', [id]);
+  const [[name, photo]] = await query('SELECT name, photo FROM person WHERE id=?', [id]);
+  const nats = (await query('SELECT code FROM person_country WHERE person_id=? ORDER BY position', [id])).map(r => r[0]);
   const roles = await query('SELECT role, score, rank FROM calc_person WHERE person_id=? ORDER BY role DESC', [id]);
   const films = (await loadFilms(query)).filter(f => f.directors.includes(name) || f.actors.includes(name))
     .sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
@@ -81,7 +84,7 @@ export async function personPage(query, id, openFilm) {
   films.forEach(f => f.genres.forEach(g => count.set(g, (count.get(g) ?? 0) + 1)));
   const most = Math.max(0, ...count.values());
   return [picture(photo, 'hero'),
-    h('h2', {textContent: name + (nat ? ' ' + country(nat).split(' ')[0] : '')}),
+    h('h2', {textContent: [name, ...nats.map(c => country(c).split(' ')[0])].join(' ')}),
     ...roles.map(([role, score, rank]) => h('div', {className: 'pair'}, h('span', {textContent: ROLE[role]}),
       h('b', {textContent: score == null ? 'non classé' : `${fixed(score)} (${rank}e)`}))),
     h('p', {textContent: 'Genre favori : ' + ([...count].filter(c => c[1] === most).map(c => c[0]).join(', ') || '–')}),
@@ -95,14 +98,15 @@ export async function personPage(query, id, openFilm) {
 }
 
 export async function personEdit(query, id, save) {
-  const [[nat]] = await query('SELECT nationality FROM person WHERE id=?', [id]);
-  const code = h('input', {value: nat ?? '', maxLength: 2, placeholder: 'FR, US, GB…'});
+  const countries = (await query('SELECT code FROM person_country WHERE person_id=? ORDER BY position', [id])).map(r => r[0]);
+  const frequent = (await query('SELECT code FROM person_country GROUP BY code ORDER BY COUNT(*) DESC LIMIT 8')).map(r => r[0]);
   const file = h('input', {type: 'file', accept: 'image/*'});
-  panel((box, close) => box.append(h('form', {}, h('label', {}, 'Photo', file), h('label', {}, 'Nationalité (code)', code)),
+  panel((box, close) => box.append(h('label', {}, 'Photo', file),
+    editor('Nationalités', countries, {pool: allCountries(), start: frequent, label: country, create: false, placeholder: 'Écris un pays…'}),
     h('button', {className: 'opt on', textContent: 'Enregistrer', onclick: async () => {
       let photo = null;
       if (file.files[0]) await putImage(photo = `people/u${Date.now()}.jpg`, await shrink(file.files[0]));
       close();
-      save({id, photo, nationality: /^[a-z]{2}$/i.test(code.value) ? code.value.toUpperCase() : null});
+      save({id, photo, countries});
     }})));
 }

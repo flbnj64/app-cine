@@ -24,7 +24,7 @@ const ICONS = {
 };
 const TABS = [['films', 'Films'], ['people', 'Personnes'], ['add', 'Ajouter'], ['data', 'Données'], ['duel', 'Combat']];
 
-const worker = new Worker(new URL('db/worker.js?v=7', import.meta.url), {type: 'module'});
+const worker = new Worker(new URL('db/worker.js?v=8', import.meta.url), {type: 'module'});
 const waiting = new Map();
 let seq = 0, index = [], current;
 worker.onmessage = ({data}) => {
@@ -79,8 +79,8 @@ function draw(entry, back, forward) {
     left.push(button('undo', () => change('undoRecentre', null, 'Annuler le dernier recentrage ?'), 'Annuler le recentrage'));
   }
   if (entry.page === 'root' && entry.tab === 'duel') {
-    left.push(button('undo', () => { duelState.current = null; change('undoDuel'); }, 'Annuler le duel'));
-    right.push(button('swap', () => { duelState.mode = duelState.mode === 'random' ? 'optimal' : 'random'; duelState.current = null; nav.refresh(); }, 'Mode adversaire'));
+    left.push(button('undo', () => { duelState.slides = null; duelState.at = 0; change('undoDuel'); }, 'Annuler le duel'));
+    right.push(button('swap', () => { duelState.mode = duelState.mode === 'random' ? 'optimal' : 'random'; duelState.slides = null; duelState.at = 0; nav.refresh(); }, 'Mode adversaire'));
   }
   if (entry.page === 'person') right.push(button('heart', async () => {
     const set = await favorites(query);
@@ -109,7 +109,7 @@ async function content(entry) {
   if (entry.tab === 'data') return [...await dataPage(), ...await stats(query, nav.refresh)];
   if (entry.tab === 'people') return peopleView(query, entry.view, id => nav.open('person', id));
   if (entry.tab === 'duel') return duelView(query, call,
-    async () => { await setting('changed_at', Date.now()); resetFilms(); }, nav.refresh);
+    async () => { await setting('changed_at', Date.now()); resetFilms(); });
   return filmsView(query, entry.view, id => nav.open('film', id), (ids, genre) => change('genre', {ids, genre}), nav.refresh);
 }
 
@@ -215,6 +215,7 @@ $('pick').onchange = async () => {
     await loadIndex();
     resetFilms();
     forgetImages();
+    duelState.slides = null;
     alert('Import terminé.');
   } catch (e) { alert('Import impossible : ' + e.message); }
   nav.refresh();

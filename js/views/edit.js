@@ -5,7 +5,7 @@ import {FLOORS} from '../core/scores.js';
 import {suggester} from '../ui/suggest.js';
 
 // Liste ordonnée : monter, descendre, retirer, ajouter avec propositions.
-function editor(title, values, options) {
+export function editor(title, values, options) {
   const list = h('div'), label = options.label ?? (v => v);
   const draw = () => list.replaceChildren(...values.map((v, i) => {
     const act = (text, fn) => h('button', {type: 'button', textContent: text, onclick: () => { fn(); draw(); }});
@@ -22,7 +22,7 @@ function editor(title, values, options) {
 }
 
 // Tous les codes pays connus du téléphone.
-function allCountries() {
+export function allCountries() {
   const names = new Intl.DisplayNames('fr', {type: 'region', fallback: 'none'});
   const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
   return letters.flatMap(a => letters.map(b => a + b)).filter(c => names.of(c) && !['EU', 'EZ', 'UN', 'QO', 'ZZ', 'XA', 'XB'].includes(c));

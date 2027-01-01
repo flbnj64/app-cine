@@ -3,7 +3,7 @@ import {applyAnchors, toBase, rankPeople, genreScore, tier, mean, SCALE, FLOORS}
 import {placeNote, duelResult} from '../core/duel.js';
 import {recentre} from '../core/recentre.js';
 
-const DATA = ['setting', 'film', 'person', 'credit', 'film_genre', 'film_country', 'duel', 'recentre_log'];
+const DATA = ['setting', 'film', 'person', 'person_country', 'credit', 'film_genre', 'film_country', 'duel', 'recentre_log'];
 const CALC = ['calc_film', 'calc_person', 'calc_person_genre', 'calc_genre'];
 let db;
 const rows = (sql, bind) => db.exec({sql, bind, rowMode: 'array', returnValue: 'resultRows'});
@@ -16,7 +16,16 @@ const ready = (async () => {
   if (!rows("SELECT 1 FROM sqlite_master WHERE name='film'").length)
     db.exec(await (await fetch(new URL('schema.sql', import.meta.url))).text());
   db.exec('PRAGMA foreign_keys = ON');
+  db.exec(`CREATE TABLE IF NOT EXISTS person_country (person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+    code TEXT NOT NULL CHECK (length(code) = 2), position INTEGER NOT NULL, PRIMARY KEY (person_id, code))`);
+  nationalities();
 })();
+
+// Les exports qui n’ont qu’une nationalité par personne sont repris ici.
+function nationalities() {
+  db.exec(`INSERT OR IGNORE INTO person_country SELECT id, nationality, 0 FROM person
+    WHERE nationality IS NOT NULL AND id NOT IN (SELECT person_id FROM person_country)`);
+}
 
 function rebuild() {
   for (const t of CALC) db.exec(`DELETE FROM ${t}`);
@@ -151,6 +160,7 @@ const ops = {
     db.exec('BEGIN');
     try {
       db.exec(sql.replace(/^BEGIN;\r?\n/, '').replace(/COMMIT;\s*$/, ''));
+      nationalities();
       rebuild();
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
@@ -175,7 +185,11 @@ const ops = {
   undoDuel: () => tx(() => undoLast('duel')),
   recentre: () => tx(recentreAll),
   undoRecentre: () => tx(() => undoLast('recentre_log')),
-  person: p => run('UPDATE person SET photo=COALESCE(?, photo), nationality=? WHERE id=?', [p.photo, p.nationality, p.id]),
+  person: p => tx(() => {
+    run('UPDATE person SET photo=COALESCE(?, photo), nationality=? WHERE id=?', [p.photo, p.countries[0] ?? null, p.id]);
+    run('DELETE FROM person_country WHERE person_id=?', [p.id]);
+    p.countries.forEach((c, i) => add('person_country', [p.id, c, i]));
+  }),
   dump: () => ({data: dump(DATA), calc: dump(CALC)}),
 };
 onmessage = async ({data: {id, op, args}}) => {
