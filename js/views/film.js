@@ -1,5 +1,5 @@
 import {h, marquee, picture, panel} from '../ui/dom.js';
-import {loadFilms, note, color, country} from './films.js';
+import {loadFilms, note, color, country, marks} from './films.js';
 import {FLOORS} from '../core/scores.js';
 
 export function anchorPanel(film, save) {
@@ -12,7 +12,7 @@ export function anchorPanel(film, save) {
 
 const section = (title, ...children) => h('section', {}, h('h3', {textContent: title}), ...children);
 
-export async function filmPage(query, id, openPerson) {
+export async function filmPage(query, id, openPerson, openTag) {
   const f = (await loadFilms(query)).find(x => x.id === id);
   const people = await query(`SELECT p.id, p.name, p.photo, c.role, cp.score FROM credit c
     JOIN person p ON p.id=c.person_id
@@ -20,6 +20,7 @@ export async function filmPage(query, id, openPerson) {
     WHERE c.film_id=? ORDER BY c.position`, [id]);
   const of = role => people.filter(p => p[3] === role);
   const hero = picture(f.poster, 'hero' + (f.score == null ? ' bw' : ''));
+  hero.append(marks(f));
   if (f.score != null) hero.append(h('span', {className: 'year', textContent: f.seen ?? 'Inconnue'}));
   const head = h('div', {className: 'head'},
     h('div', {className: 'grow'}, marquee(f.year ? `${f.title} (${f.year})` : f.title, 'big')),
@@ -32,6 +33,8 @@ export async function filmPage(query, id, openPerson) {
         h('small', {className: 'muted', textContent: score == null ? 'non classé' : score.toFixed(2)}))))),
     section('Pays', h('p', {textContent: f.countries.map(country).join(' · ') || '–'})),
     section('Genres', h('p', {textContent: f.genres.join(' · ') || '–'})),
+    f.tags.length ? section('Étiquettes', h('div', {className: 'chips'}, ...f.tags.map(t =>
+      h('button', {textContent: t, onclick: () => openTag(t)})))) : '',
     section('Acteurs', h('div', {className: 'cast'}, ...of('actor').map(([pid, name, photo]) =>
       h('div', {onclick: () => openPerson(pid)}, picture(photo, 'face'), h('small', {textContent: name})))))];
 }

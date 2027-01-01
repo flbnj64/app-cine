@@ -24,7 +24,7 @@ const ICONS = {
 };
 const TABS = [['films', 'Films'], ['people', 'Personnes'], ['add', 'Ajouter'], ['data', 'Données'], ['duel', 'Combat']];
 
-const worker = new Worker(new URL('db/worker.js?v=8', import.meta.url), {type: 'module'});
+const worker = new Worker(new URL('db/worker.js?v=9', import.meta.url), {type: 'module'});
 const waiting = new Map();
 let seq = 0, index = [], current;
 worker.onmessage = ({data}) => {
@@ -82,14 +82,18 @@ function draw(entry, back, forward) {
     left.push(button('undo', () => { duelState.slides = null; duelState.at = 0; change('undoDuel'); }, 'Annuler le duel'));
     right.push(button('swap', () => { duelState.mode = duelState.mode === 'random' ? 'optimal' : 'random'; duelState.slides = null; duelState.at = 0; nav.refresh(); }, 'Mode adversaire'));
   }
-  if (entry.page === 'person') right.push(button('heart', async () => {
-    const set = await favorites(query);
-    set.delete(entry.id) || set.add(entry.id);
-    await setting('favorites', JSON.stringify([...set]));
-    await setting('changed_at', Date.now());
-    nav.refresh();
-  }, 'Favori', {id: 'fav'}));
-  if (entry.page === 'person') favorites(query).then(set => $('fav')?.classList.toggle('faved', set.has(entry.id)));
+  const key = entry.page === 'person' ? 'favorites' : entry.page === 'film' ? 'fav_films' : null;
+  if (key) {
+    right.push(button('heart', async () => {
+      const set = await favorites(query, key);
+      set.delete(entry.id) || set.add(entry.id);
+      await setting(key, JSON.stringify([...set]));
+      await setting('changed_at', Date.now());
+      resetFilms();
+      nav.refresh();
+    }, 'Favori', {id: 'fav'}));
+    favorites(query, key).then(set => $('fav')?.classList.toggle('faved', set.has(entry.id)));
+  }
   if (entry.page === 'person') right.push(button('pencil', () => personEdit(query, entry.id, p => change('person', p)), 'Modifier'));
   if (entry.page === 'film') right.push(button('anchor', () => anchor(entry.id), 'Ancrer'),
     button('pencil', () => nav.open('edit', entry.id), 'Modifier'));
@@ -102,15 +106,19 @@ function draw(entry, back, forward) {
 }
 
 async function content(entry) {
-  if (entry.page === 'film') return filmPage(query, entry.id, id => nav.open('person', id));
+  if (entry.page === 'film') return filmPage(query, entry.id, id => nav.open('person', id),
+    tag => nav.push({tab: 'films', page: 'root', view: {filters: {tags: [tag]}}}));
   if (entry.page === 'edit' || (entry.tab === 'add' && entry.page === 'root'))
     return [await editForm(query, entry.id, ok => { $('save').disabled = !ok; })];
   if (entry.page === 'person') return personPage(query, entry.id, id => nav.open('film', id));
-  if (entry.tab === 'data') return [...await dataPage(), ...await stats(query, nav.refresh)];
+  if (entry.tab === 'data') {
+    const info = await dataPage();
+    return [...info.slice(0, 3), ...await stats(query, nav.refresh), ...info.slice(3)];
+  }
   if (entry.tab === 'people') return peopleView(query, entry.view, id => nav.open('person', id));
   if (entry.tab === 'duel') return duelView(query, call,
     async () => { await setting('changed_at', Date.now()); resetFilms(); });
-  return filmsView(query, entry.view, id => nav.open('film', id), (ids, genre) => change('genre', {ids, genre}), nav.refresh);
+  return filmsView(query, entry.view, id => nav.open('film', id), (ids, value, key) => change('bulk', {ids, value, key}), nav.refresh);
 }
 
 async function saveFilm(entry) {
@@ -221,6 +229,8 @@ $('pick').onchange = async () => {
   nav.refresh();
 };
 
+// Sans cet écouteur, iOS n’affiche pas l’effet d’appui.
+document.addEventListener('touchstart', () => {}, {passive: true});
 nav.tab('films');
 loadIndex();
 navigator.storage?.persist?.();

@@ -54,6 +54,12 @@ CREATE TABLE film_genre (
   PRIMARY KEY (film_id, genre)
 );
 
+CREATE TABLE film_tag (
+  film_id INTEGER NOT NULL REFERENCES film(id) ON DELETE CASCADE,
+  tag TEXT NOT NULL, position INTEGER NOT NULL,
+  PRIMARY KEY (film_id, tag)
+);
+
 CREATE TABLE film_country (
   film_id INTEGER NOT NULL REFERENCES film(id) ON DELETE CASCADE,
   code TEXT NOT NULL CHECK (length(code) = 2), position INTEGER NOT NULL,

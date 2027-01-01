@@ -37,8 +37,8 @@ export async function shrink(file) {
 
 export async function editForm(query, id, onTitle) {
   const films = await loadFilms(query);
-  const f = films.find(x => x.id === id) ?? {title: '', directors: [], actors: [], genres: [], countries: []};
-  const draft = {id: id ?? null, directors: [...f.directors], actors: [...f.actors], genres: [...f.genres], countries: [...f.countries]};
+  const f = films.find(x => x.id === id) ?? {title: '', directors: [], actors: [], genres: [], countries: [], tags: []};
+  const draft = {id: id ?? null, directors: [...f.directors], actors: [...f.actors], genres: [...f.genres], countries: [...f.countries], tags: [...f.tags]};
   const field = (text, value, mode) => {
     const input = h('input', {value: value ?? '', inputMode: mode ?? 'text'});
     return [h('label', {}, text, input), input];
@@ -92,7 +92,8 @@ export async function editForm(query, id, onTitle) {
       if (code && !draft.countries.length) { draft.countries.push(code); countries.redraw(); }
     }}),
     editor('Acteurs', draft.actors, {pool: names}),
-    editor('Genres', draft.genres, {pool: genres, start: genres}), countries);
+    editor('Genres', draft.genres, {pool: genres, start: genres}),
+    editor('Étiquettes (sagas, thèmes)', draft.tags, {pool: ranked2('tags'), start: ranked2('tags')}), countries);
   form.read = async () => {
     const number = (input, min, max) => {
       const t = input.value.trim().replace(',', '.');

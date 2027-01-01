@@ -3,7 +3,7 @@ import {applyAnchors, toBase, rankPeople, genreScore, tier, mean, SCALE, FLOORS}
 import {placeNote, duelResult} from '../core/duel.js';
 import {recentre} from '../core/recentre.js';
 
-const DATA = ['setting', 'film', 'person', 'person_country', 'credit', 'film_genre', 'film_country', 'duel', 'recentre_log'];
+const DATA = ['setting', 'film', 'person', 'person_country', 'credit', 'film_genre', 'film_country', 'film_tag', 'duel', 'recentre_log'];
 const CALC = ['calc_film', 'calc_person', 'calc_person_genre', 'calc_genre'];
 let db;
 const rows = (sql, bind) => db.exec({sql, bind, rowMode: 'array', returnValue: 'resultRows'});
@@ -18,6 +18,8 @@ const ready = (async () => {
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(`CREATE TABLE IF NOT EXISTS person_country (person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
     code TEXT NOT NULL CHECK (length(code) = 2), position INTEGER NOT NULL, PRIMARY KEY (person_id, code))`);
+  db.exec(`CREATE TABLE IF NOT EXISTS film_tag (film_id INTEGER NOT NULL REFERENCES film(id) ON DELETE CASCADE,
+    tag TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY (film_id, tag))`);
   nationalities();
 })();
 
@@ -87,7 +89,7 @@ function save(f) {
       run('UPDATE film SET sigma=? WHERE id=?', [sigma, id]);
     }
   }
-  for (const t of ['credit', 'film_genre', 'film_country']) run(`DELETE FROM ${t} WHERE film_id=?`, [id]);
+  for (const t of ['credit', 'film_genre', 'film_country', 'film_tag']) run(`DELETE FROM ${t} WHERE film_id=?`, [id]);
   for (const role of ['director', 'actor'])
     f[role + 's'].forEach((name, position) => {
       const key = nameKey(name);
@@ -97,6 +99,7 @@ function save(f) {
     });
   f.genres.forEach((g, i) => add('film_genre', [id, g, i]));
   f.countries.forEach((c, i) => add('film_country', [id, c, i]));
+  f.tags.forEach((t, i) => add('film_tag', [id, t, i]));
   run('DELETE FROM person WHERE photo IS NULL AND nationality IS NULL AND id NOT IN (SELECT person_id FROM credit)');
   return id;
 }
@@ -179,9 +182,11 @@ const ops = {
     catch (e) { db.exec('ROLLBACK'); throw e; }
   },
   duel: a => tx(() => duel(a)),
-  genre: ({ids, genre}) => tx(() => ids.forEach(id => run(
-    'INSERT OR IGNORE INTO film_genre VALUES (?,?,(SELECT COALESCE(MAX(position)+1,0) FROM film_genre WHERE film_id=?))',
-    [id, genre, id]))),
+  bulk: ({ids, value, key}) => tx(() => {
+    const [table, column] = key === 'tags' ? ['film_tag', 'tag'] : ['film_genre', 'genre'];
+    ids.forEach(id => run(`INSERT OR IGNORE INTO ${table} (film_id, ${column}, position)
+      VALUES (?,?,(SELECT COALESCE(MAX(position)+1,0) FROM ${table} WHERE film_id=?))`, [id, value, id]));
+  }),
   undoDuel: () => tx(() => undoLast('duel')),
   recentre: () => tx(recentreAll),
   undoRecentre: () => tx(() => undoLast('recentre_log')),

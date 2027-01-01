@@ -11,7 +11,12 @@ export function createHistory(show) {
   const api = {
     push(entry) { save(); stack.splice(i + 1); stack.push({scroll: 0, ...entry}); i++; display(); },
     tab(tab) {
-      if (stack[i]?.tab === tab && stack[i].page === 'root') { scrollTo(0, 0); return; }
+      // Second appui sur l’onglet affiché : retour à l’état normal.
+      if (stack[i]?.tab === tab && stack[i].page === 'root') {
+        if (Object.keys(stack[i].view).length) api.push({tab, page: 'root', view: {}});
+        else scrollTo({top: 0, behavior: 'smooth'});
+        return;
+      }
       save(); api.push(roots.get(tab) ?? {tab, page: 'root', view: {}});
     },
     open(page, id) { api.push({tab: stack[i].tab, page, id, view: {}}); },
