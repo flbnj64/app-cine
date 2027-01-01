@@ -5,7 +5,7 @@ import {h, forgetImages} from './ui/dom.js';
 import {filmsView, sortPanel, displayPanel, loadFilms, resetFilms} from './views/films.js';
 import {filmPage, anchorPanel} from './views/film.js';
 import {editForm} from './views/edit.js';
-import {peopleView, peopleSort, personPage, personEdit, peopleState} from './views/people.js';
+import {peopleView, peopleSort, personPage, personEdit, peopleState, favorites} from './views/people.js';
 import {stats} from './views/data.js';
 import {duelView, duelState} from './views/duel.js';
 import {family} from './views/films.js';
@@ -18,18 +18,20 @@ const ICONS = {
   add: 'M12 5v14M5 12h14', display: 'M4 4h12v12H4zM19 8v11H8', filter: 'M3 5h18l-7 8v6l-4 2v-8z',
   save: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6', pencil: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
   swap: 'M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7', refresh: 'M20 11a8 8 0 10-2 6M20 4v7h-7', undo: 'M9 5L4 10l5 5M4 10h10a6 6 0 010 12',
+  heart: 'M12 20C6 16 3 12.5 3 9a4.5 4.5 0 019-1 4.5 4.5 0 019 1c0 3.5-3 7-9 11z',
   anchor: 'M12 7a2 2 0 100-4 2 2 0 000 4zM12 7v14M5 13c0 5 4 8 7 8s7-3 7-8M8 11h8', data: 'M7 17a4 4 0 010-8 5 5 0 0110-1 4.5 4.5 0 011 9M9 21v-9M6 15l3-3 3 3M15 12v9M12 18l3 3 3-3',
   duel: 'M13 2L5 14h6l-1 8 8-12h-6z', export: 'M12 16V4M7 9l5-5 5 5M5 20h14', import: 'M12 4v12M7 11l5 5 5-5M5 20h14',
 };
 const TABS = [['films', 'Films'], ['people', 'Personnes'], ['add', 'Ajouter'], ['data', 'Données'], ['duel', 'Combat']];
 
-const worker = new Worker(new URL('db/worker.js', import.meta.url), {type: 'module'});
+const worker = new Worker(new URL('db/worker.js?v=7', import.meta.url), {type: 'module'});
 const waiting = new Map();
 let seq = 0, index = [], current;
 worker.onmessage = ({data}) => {
   const p = waiting.get(data.id);
   waiting.delete(data.id);
-  data.error ? p.ko(new Error(data.error)) : p.ok(data.result);
+  data.error ? p.ko(new Error(data.error.includes('ops[op]')
+    ? 'js/db/worker.js n’est pas à jour : renvoie-le sur GitHub puis rouvre l’app.' : data.error)) : p.ok(data.result);
 };
 worker.onerror = () => { $('main').textContent = 'La base n’a pas démarré. Ferme l’app et rouvre-la.'; };
 const call = (op, args) => new Promise((ok, ko) => { waiting.set(++seq, {ok, ko}); worker.postMessage({id: seq, op, args}); });
@@ -50,7 +52,7 @@ const loadIndex = async () => {
 const nav = createHistory(show);
 const button = (name, onclick, label, extra = {}) => h('button',
   {innerHTML: `<svg viewBox="0 0 24 24"><path d="${ICONS[name]}"/></svg>`, onclick, ariaLabel: label, ...extra});
-const search = h('input', {type: 'search', placeholder: '🔍 Rechercher', oninput: suggest});
+const search = h('input', {type: 'search', placeholder: 'Rechercher', oninput: suggest});
 
 function suggest() {
   const q = fold(search.value.trim());
@@ -77,9 +79,17 @@ function draw(entry, back, forward) {
     left.push(button('undo', () => change('undoRecentre', null, 'Annuler le dernier recentrage ?'), 'Annuler le recentrage'));
   }
   if (entry.page === 'root' && entry.tab === 'duel') {
-    left.push(button('undo', () => change('undoDuel'), 'Annuler le duel'));
-    right.push(button('swap', () => { duelState.mode = duelState.mode === 'random' ? 'optimal' : 'random'; nav.refresh(); }, 'Mode adversaire'));
+    left.push(button('undo', () => { duelState.current = null; change('undoDuel'); }, 'Annuler le duel'));
+    right.push(button('swap', () => { duelState.mode = duelState.mode === 'random' ? 'optimal' : 'random'; duelState.current = null; nav.refresh(); }, 'Mode adversaire'));
   }
+  if (entry.page === 'person') right.push(button('heart', async () => {
+    const set = await favorites(query);
+    set.delete(entry.id) || set.add(entry.id);
+    await setting('favorites', JSON.stringify([...set]));
+    await setting('changed_at', Date.now());
+    nav.refresh();
+  }, 'Favori', {id: 'fav'}));
+  if (entry.page === 'person') favorites(query).then(set => $('fav')?.classList.toggle('faved', set.has(entry.id)));
   if (entry.page === 'person') right.push(button('pencil', () => personEdit(query, entry.id, p => change('person', p)), 'Modifier'));
   if (entry.page === 'film') right.push(button('anchor', () => anchor(entry.id), 'Ancrer'),
     button('pencil', () => nav.open('edit', entry.id), 'Modifier'));
@@ -98,10 +108,8 @@ async function content(entry) {
   if (entry.page === 'person') return personPage(query, entry.id, id => nav.open('film', id));
   if (entry.tab === 'data') return [...await dataPage(), ...await stats(query, nav.refresh)];
   if (entry.tab === 'people') return peopleView(query, entry.view, id => nav.open('person', id));
-  if (entry.tab === 'duel') return duelView(query, call, async done => {
-    if (done) { await setting('changed_at', Date.now()); resetFilms(); }
-    nav.refresh();
-  });
+  if (entry.tab === 'duel') return duelView(query, call,
+    async () => { await setting('changed_at', Date.now()); resetFilms(); }, nav.refresh);
   return filmsView(query, entry.view, id => nav.open('film', id), (ids, genre) => change('genre', {ids, genre}), nav.refresh);
 }
 

@@ -20,9 +20,13 @@ async function list(query, role) {
     ({id, name, family, nat, photo, n, score, films: (own.get(name) ?? []).toSorted((a, b) => (b.score ?? -1) - (a.score ?? -1))}));
 }
 
+export const favorites = async query =>
+  new Set(JSON.parse((await query("SELECT value FROM setting WHERE key='favorites'"))[0]?.[0] ?? '[]'));
+
 export async function peopleView(query, view, open) {
-  const {key = 'score', dir = -1, nats = []} = view;
-  const people = (await list(query, peopleState.role)).filter(p => !nats.length || nats.includes(p.nat));
+  const fav = await favorites(query);
+  const {key = 'score', dir = -1, nats = [], only = false} = view;
+  const people = (await list(query, peopleState.role)).filter(p => (!nats.length || nats.includes(p.nat)) && (!only || fav.has(p.id)));
   people.sort((a, b) => {
     if (key === 'family') return dir * a.family.localeCompare(b.family, 'fr');
     const x = a[key], y = b[key];
@@ -39,16 +43,19 @@ export async function peopleView(query, view, open) {
         marks.push(m); items.push(m);
       }
     }
-    items.push(h('div', {className: 'card', onclick: () => open(p.id)}, picture(p.photo, 'tall'),
-      marquee(p.name, 'bold'), h('div', {className: 'muted', textContent: `${fixed(p.score)} · ${p.n} film(s)`}),
+    const photo = picture(p.photo, 'tall');
+    photo.append(h('span', {className: 'ribbon', textContent: p.n}),
+      p.score == null ? '' : h('span', {className: 'score', textContent: p.score.toFixed(2)}),
+      fav.has(p.id) ? h('span', {className: 'heart', textContent: '♥'}) : '');
+    items.push(h('div', {className: 'card', onclick: () => open(p.id)}, photo, marquee(p.name, 'bold'),
       marquee(p.films.map(f => `${f.title}${f.year ? ` (${f.year})` : ''} ${note(f.score)}`).join(' | '), 'italic')));
   }
   return [h('p', {className: 'muted', textContent: `${ROLE[peopleState.role]}s : ${people.length}`}),
-    h('div', {className: 'large films'}, ...items), marks.length > 1 && scrubber(marks)].filter(Boolean);
+    h('div', {className: 'small people films'}, ...items), marks.length > 1 && scrubber(marks)].filter(Boolean);
 }
 
 export async function peopleSort(query, view, apply) {
-  const next = {key: 'score', dir: -1, nats: [], ...structuredClone(view)};
+  const next = {key: 'score', dir: -1, nats: [], only: false, ...structuredClone(view)};
   const nats = (await query('SELECT nationality, COUNT(*) FROM person WHERE nationality IS NOT NULL GROUP BY 1 ORDER BY 2 DESC')).map(r => r[0]);
   panel((box, close) => {
     const done = v => { close(); apply(v); };
@@ -56,6 +63,7 @@ export async function peopleSort(query, view, apply) {
       ...[['score', 'Score'], ['n', 'Nombre de films'], ['family', 'Nom de famille']].map(([k, label]) => h('button', {
         className: next.key === k ? 'opt on' : 'opt', textContent: label + (next.key === k ? (next.dir > 0 ? '  ↑' : '  ↓') : ''),
         onclick: () => done({...next, key: k, dir: next.key === k ? -next.dir : k === 'family' ? 1 : -1})})),
+      h('label', {}, h('input', {type: 'checkbox', checked: next.only, onchange: e => { next.only = e.target.checked; }}), 'Favoris seulement'),
       h('details', {}, h('summary', {textContent: 'Nationalité'}), h('div', {className: 'sub'}, ...nats.map(c => h('label', {},
         h('input', {type: 'checkbox', checked: next.nats.includes(c), onchange: () => {
           next.nats = next.nats.includes(c) ? next.nats.filter(x => x !== c) : [...next.nats, c];

@@ -15,13 +15,13 @@ export function gain(a, b) { // a, b : {base, sigma}
 }
 
 // films : [{id, base, sigma, last}] notés ; recent : Set des paires récentes
-export function pickDuel(films, {seq = 0, recent = new Set(), mode = 'random', random = Math.random} = {}) {
+export function pickDuel(films, {seq = 0, recent = new Set(), exclude = new Set(), mode = 'random', random = Math.random} = {}) {
   const ranked = [...films].sort((a, b) => b.base - a.base);
   const order = films.map(f => ({f, r: random()})).sort((a, b) => b.f.sigma - a.f.sigma || a.r - b.r).map(x => x.f);
   const rested = order.filter(f => !f.last || seq - f.last >= 20);
-  for (const focal of [...rested, ...order]) {
+  for (const focal of [...rested, ...order].filter(f => !exclude.has(f.id))) {
     const i = ranked.indexOf(focal);
-    const near = ranked.slice(Math.max(0, i - 20), i + 21).filter(o => o !== focal
+    const near = ranked.slice(Math.max(0, i - 20), i + 21).filter(o => o !== focal && !exclude.has(o.id)
       && !(o.base === focal.base && (o.base === 0 || o.base === TEN))
       && !recent.has(pairKey(o.id, focal.id)));
     if (!near.length) continue;
@@ -30,7 +30,8 @@ export function pickDuel(films, {seq = 0, recent = new Set(), mode = 'random', r
       : near[Math.floor(random() * near.length)];
     return [focal, other];
   }
-  return null;
+  // Très petite base : on lève l’exclusion plutôt que de ne rien proposer.
+  return exclude.size ? pickDuel(films, {seq, recent, mode, random}) : null;
 }
 
 // Retourne les seuls films modifiés : Map id -> {base, sigma}
