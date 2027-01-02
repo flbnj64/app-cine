@@ -135,6 +135,8 @@ function undoLast(table) {
 }
 
 function recentreAll() {
+  // Les personnes sans aucun film, vu ou à voir, sont supprimées.
+  run('DELETE FROM person WHERE id NOT IN (SELECT person_id FROM credit)');
   const base = new Map(rows('SELECT id, score_base FROM film WHERE score_base IS NOT NULL'));
   const floor = +rows("SELECT value FROM setting WHERE key='director_floor'")[0][0];
   const next = recentre(base, floor);
@@ -143,6 +145,33 @@ function recentreAll() {
   for (const [id, v] of next.base) run('UPDATE film SET score_base=? WHERE id=?', [v, id]);
   run("UPDATE setting SET value=? WHERE key='director_floor'", [String(next.floor)]);
   return true;
+}
+
+// Ne complète que ce qui manque : tes photos et nationalités sont gardées.
+function fill(people) {
+  for (const p of people) {
+    const found = rows('SELECT id FROM person WHERE name_key=?', [nameKey(p.name)])[0];
+    if (!found) continue;
+    run('UPDATE person SET photo=COALESCE(photo, ?), tmdb_id=COALESCE(tmdb_id, ?), nationality=COALESCE(nationality, ?) WHERE id=?',
+      [p.photo, p.tmdb, p.nationality, found[0]]);
+  }
+  nationalities();
+}
+
+// Renommer agit sur tous les films. Si le nom existe déjà, les deux fiches fusionnent.
+function savePerson(p) {
+  const key = nameKey(p.name);
+  const other = rows('SELECT id FROM person WHERE name_key=? AND id<>?', [key, p.id])[0]?.[0];
+  if (other) {
+    run('UPDATE OR IGNORE credit SET person_id=? WHERE person_id=?', [other, p.id]);
+    run('DELETE FROM person WHERE id=?', [p.id]);
+    return other;
+  }
+  run('UPDATE person SET name=?, name_key=?, family_name=?, photo=COALESCE(?, photo), nationality=? WHERE id=?',
+    [p.name, key, p.name.split(' ').at(-1), p.photo, p.countries[0] ?? null, p.id]);
+  run('DELETE FROM person_country WHERE person_id=?', [p.id]);
+  p.countries.forEach((c, i) => add('person_country', [p.id, c, i]));
+  return p.id;
 }
 
 function dump(tables) {
@@ -182,19 +211,24 @@ const ops = {
     catch (e) { db.exec('ROLLBACK'); throw e; }
   },
   duel: a => tx(() => duel(a)),
-  bulk: ({ids, value, key}) => tx(() => {
+  tmdbAdd: ({film, people, tmdb}) => tx(() => {
+    const id = save(film);
+    run('UPDATE film SET tmdb_id=? WHERE id=?', [tmdb, id]);
+    fill(people);
+    return id;
+  }),
+  bulk: ({add: ids, remove, value, key}) => tx(() => {
     const [table, column] = key === 'tags' ? ['film_tag', 'tag'] : ['film_genre', 'genre'];
     ids.forEach(id => run(`INSERT OR IGNORE INTO ${table} (film_id, ${column}, position)
       VALUES (?,?,(SELECT COALESCE(MAX(position)+1,0) FROM ${table} WHERE film_id=?))`, [id, value, id]));
+    remove.forEach(id => run(`DELETE FROM ${table} WHERE film_id=? AND ${column}=?`, [id, value]));
   }),
   undoDuel: () => tx(() => undoLast('duel')),
   recentre: () => tx(recentreAll),
   undoRecentre: () => tx(() => undoLast('recentre_log')),
-  person: p => tx(() => {
-    run('UPDATE person SET photo=COALESCE(?, photo), nationality=? WHERE id=?', [p.photo, p.countries[0] ?? null, p.id]);
-    run('DELETE FROM person_country WHERE person_id=?', [p.id]);
-    p.countries.forEach((c, i) => add('person_country', [p.id, c, i]));
-  }),
+  person: p => tx(() => savePerson(p)),
+  personInfo: people => tx(() => fill(people)),
+  delete: id => tx(() => run('DELETE FROM film WHERE id=?', [id])),
   dump: () => ({data: dump(DATA), calc: dump(CALC)}),
 };
 onmessage = async ({data: {id, op, args}}) => {

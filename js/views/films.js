@@ -5,9 +5,8 @@ export const favorites = async (query, key = 'favorites') =>
   new Set(JSON.parse((await query('SELECT value FROM setting WHERE key=?', [key]))[0]?.[0] ?? '[]'));
 export const anchorMark = () => h('span', {innerHTML: '<svg viewBox="0 0 24 24"><path d="M12 7a2 2 0 100-4 2 2 0 000 4zM12 7v14M5 13c0 5 4 8 7 8s7-3 7-8M8 11h8"/></svg>'});
 export const marks = f => h('span', {className: 'badges'}, f.anchor && anchorMark(), f.fav && h('span', {className: 'fav', textContent: '♥'}));
-import {suggester} from '../ui/suggest.js';
 
-let cache, display = 'large', selection = null;
+let cache, display = 'large';
 export const resetFilms = () => { cache = null; };
 export async function loadFilms(query) {
   if (cache) return cache;
@@ -94,8 +93,7 @@ export function sortPanel(films, view, apply) {
 }
 
 export function displayPanel(refresh) {
-  panel((box, close) => box.append(h('button', {className: 'opt on', textContent: 'Sélectionner des films (genre, étiquette)',
-    onclick: () => { selection = new Set(); close(); refresh(); }}), ...[['large', 'Grandes icônes'], ['small', 'Petites icônes'], ['list', 'Liste']]
+  panel((box, close) => box.append(...[['large', 'Grandes icônes'], ['small', 'Petites icônes'], ['list', 'Liste']]
     .map(([k, label]) => h('button', {className: display === k ? 'opt on' : 'opt', textContent: label,
       onclick: () => { display = k; close(); refresh(); }}))));
 }
@@ -154,38 +152,12 @@ export function scrubber(marks) {
   return h('div', {}, bar, bubble);
 }
 
-// Sélection multiple pour ajouter un genre.
-function selectionBar(films, all, nodes, apply, refresh) {
-  const count = h('span');
-  const paint = () => {
-    count.textContent = `${selection.size} film(s)`;
-    nodes.forEach((n, id) => n.classList.toggle('picked', selection.has(id)));
-  };
-  nodes.forEach((n, id) => { n.onclick = () => { selection.delete(id) || selection.add(id); paint(); }; });
-  paint();
-  const button = (text, onclick) => h('button', {textContent: text, onclick});
-  return h('div', {className: 'selbar'}, count,
-    button('Tout', () => { films.forEach(f => selection.add(f.id)); paint(); }),
-    ...[['genres', 'Genre'], ['tags', 'Étiquette']].map(([key, name]) => button(name + '…', () => {
-      if (!selection.size) return alert('Touche d’abord les films à compléter.');
-      const pool = [...new Set(all.flatMap(f => f[key]))].sort((a, b) => a.localeCompare(b, 'fr'));
-      panel((box, close) => box.append(h('p', {textContent: `Ajouter à ${selection.size} film(s) :`}),
-        suggester({pool, start: pool, placeholder: name + '…', pick: value => {
-          const ids = [...selection];
-          selection = null;
-          close();
-          apply(ids, value, key);
-        }})));
-    })),
-    button('✕', () => { selection = null; refresh(); }));
-}
-
-export async function filmsView(query, view, open, apply, refresh) {
+export async function filmsView(query, view, open) {
   const all = await loadFilms(query);
   if (!all.length) return [h('p', {textContent: 'Base vide : importe tes fichiers dans l’onglet Données.'})];
   const sort = view.sort ?? [['score', -1]];
   const films = all.filter(matches(view.filters ?? {})).sort(compare(sort));
-  const groups = [], items = [], nodes = new Map();
+  const groups = [], items = [];
   films.forEach((f, i) => {
     const label = group(f, sort[0][0]);
     if (groups.at(-1)?.dataset.mark !== label) {
@@ -195,10 +167,9 @@ export async function filmsView(query, view, open, apply, refresh) {
       items.push(m);
     }
     const node = display === 'list' ? row(f, i, open) : card(f, open);
-    nodes.set(f.id, node);
+    node.dataset.id = f.id;
     items.push(node);
   });
   return [h('p', {className: 'muted', textContent: films.length + ' film(s)'}),
-    h('div', {className: display + ' films'}, ...items), groups.length > 1 && scrubber(groups),
-    selection && selectionBar(films, all, nodes, apply, refresh)].filter(Boolean);
+    h('div', {className: display + ' films'}, ...items), groups.length > 1 && scrubber(groups)].filter(Boolean);
 }

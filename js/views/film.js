@@ -14,6 +14,7 @@ const section = (title, ...children) => h('section', {}, h('h3', {textContent: t
 
 export async function filmPage(query, id, openPerson, openTag) {
   const f = (await loadFilms(query)).find(x => x.id === id);
+  if (!f) return [h('p', {textContent: 'Ce film a été supprimé.'})];
   const people = await query(`SELECT p.id, p.name, p.photo, c.role, cp.score FROM credit c
     JOIN person p ON p.id=c.person_id
     LEFT JOIN calc_person cp ON cp.person_id=p.id AND cp.role=c.role

@@ -4,11 +4,17 @@ import {replaceImages, allImages} from './io/images.js';
 import {h, forgetImages} from './ui/dom.js';
 import {filmsView, sortPanel, displayPanel, loadFilms, resetFilms} from './views/films.js';
 import {filmPage, anchorPanel} from './views/film.js';
-import {editForm} from './views/edit.js';
-import {peopleView, peopleSort, personPage, personEdit, peopleState, favorites} from './views/people.js';
+import {editPage, personEditPage} from './views/edit.js';
+import {peopleView, peopleSort, personPage, peopleState, favorites} from './views/people.js';
 import {stats} from './views/data.js';
 import {duelView, duelState} from './views/duel.js';
 import {family} from './views/films.js';
+import {initSelection, paint, toggle, stop, sel} from './ui/selection.js';
+import {completeView, completeState} from './views/complete.js';
+import {quickView} from './views/many.js';
+import {getKey, setKey, tmdb, candidates, completeFilm, personInfo, yearOf} from './io/tmdb.js';
+import {putImage} from './io/images.js';
+import {panel} from './ui/dom.js';
 
 const $ = id => document.getElementById(id);
 const ICONS = {
@@ -24,7 +30,7 @@ const ICONS = {
 };
 const TABS = [['films', 'Films'], ['people', 'Personnes'], ['add', 'Ajouter'], ['data', 'Données'], ['duel', 'Combat']];
 
-const worker = new Worker(new URL('db/worker.js?v=9', import.meta.url), {type: 'module'});
+const worker = new Worker(new URL('db/worker.js?v=15', import.meta.url), {type: 'module'});
 const waiting = new Map();
 let seq = 0, index = [], current;
 worker.onmessage = ({data}) => {
@@ -59,7 +65,10 @@ function suggest() {
   const found = q.length < 2 ? [] : index.filter(x => x.key.includes(q));
   $('found').hidden = !found.length;
   $('found').replaceChildren(...found.map(x => h('li', {onclick: () => { search.value = ''; search.blur(); suggest(); nav.open(x.page, x.id); }},
-    x.name + x.extra + ' ', h('i', {className: 'found-kind', textContent: x.page === 'person' ? 'personne' : 'film'}))));
+    x.name + x.extra + ' ', h('i', {className: 'found-kind', textContent: x.page === 'person' ? 'personne' : 'film'}),
+    // Pendant une sélection : cocher sans quitter la recherche.
+    sel.ids && x.page === 'film' ? h('button', {className: 'add', textContent: sel.ids.has(x.id) ? '✓' : '+',
+      onclick: e => { e.stopPropagation(); toggle(x.id); suggest(); }}) : '')));
 }
 
 function draw(entry, back, forward) {
@@ -75,7 +84,7 @@ function draw(entry, back, forward) {
     right.push(button('filter', () => peopleSort(query, entry.view, nav.view), 'Trier et filtrer'));
   }
   if (entry.page === 'root' && entry.tab === 'data') {
-    left.push(button('refresh', () => change('recentre', null, 'Recentrer les notes sur une moyenne de 5 ?'), 'Actualiser'));
+    left.push(button('refresh', () => change('recentre', null, 'Recalculer : notes recentrées sur 5 et personnes sans film supprimées ?'), 'Actualiser'));
     left.push(button('undo', () => change('undoRecentre', null, 'Annuler le dernier recentrage ?'), 'Annuler le recentrage'));
   }
   if (entry.page === 'root' && entry.tab === 'duel') {
@@ -94,11 +103,13 @@ function draw(entry, back, forward) {
     }, 'Favori', {id: 'fav'}));
     favorites(query, key).then(set => $('fav')?.classList.toggle('faved', set.has(entry.id)));
   }
-  if (entry.page === 'person') right.push(button('pencil', () => personEdit(query, entry.id, p => change('person', p)), 'Modifier'));
+  if (entry.page === 'person') right.push(button('pencil', () => nav.open('personEdit', entry.id), 'Modifier'));
+  if (entry.page === 'complete') right.push(button('swap', () => {
+    completeState.kind = completeState.kind === 'films' ? 'people' : 'films'; completeState.at = 0; nav.refresh(); }, 'Films ou personnes'));
   if (entry.page === 'film') right.push(button('anchor', () => anchor(entry.id), 'Ancrer'),
     button('pencil', () => nav.open('edit', entry.id), 'Modifier'));
-  if (entry.page === 'edit' || (entry.tab === 'add' && entry.page === 'root'))
-    right.push(button('save', () => saveFilm(entry), 'Enregistrer', {id: 'save', disabled: entry.page !== 'edit'}));
+  if (['edit', 'manual', 'personEdit'].includes(entry.page))
+    right.push(button('save', () => saveFilm(entry), 'Enregistrer', {id: 'save', disabled: entry.page === 'manual'}));
   $('bar').replaceChildren(button('back', nav.back, 'Précédent', {disabled: !back}), ...left, search, ...right,
     button('forward', nav.forward, 'Suivant', {disabled: !forward}));
   $('tabs').replaceChildren(...TABS.map(([t, label]) =>
@@ -106,30 +117,124 @@ function draw(entry, back, forward) {
 }
 
 async function content(entry) {
-  if (entry.page === 'film') return filmPage(query, entry.id, id => nav.open('person', id),
-    tag => nav.push({tab: 'films', page: 'root', view: {filters: {tags: [tag]}}}));
-  if (entry.page === 'edit' || (entry.tab === 'add' && entry.page === 'root'))
-    return [await editForm(query, entry.id, ok => { $('save').disabled = !ok; })];
-  if (entry.page === 'person') return personPage(query, entry.id, id => nav.open('film', id));
+  const completion = run => h('button', {className: 'block', textContent: 'Compléter avec TMDB', onclick: async e => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    b.textContent = 'Recherche…';
+    try { await run(); } catch (error) { alert(error.message); }
+    b.disabled = false;
+    b.textContent = 'Compléter avec TMDB';
+  }});
+  if (entry.page === 'film') return [...await filmPage(query, entry.id, id => nav.open('person', id),
+    tag => nav.push({tab: 'films', page: 'root', view: {filters: {tags: [tag]}}})), completion(() => autoFilm(entry.id))];
+  if (entry.page === 'edit' || entry.page === 'manual')
+    return [await editPage(query, entry.id, ok => { $('save').disabled = !ok; }, removeFilm)];
+  if (entry.page === 'personEdit') return [await personEditPage(query, entry.id)];
+  if (entry.tab === 'add' && entry.page === 'root') {
+    const choice = (title, detail, onclick) => h('button', {className: 'choice', onclick}, h('b', {textContent: title}), h('small', {textContent: detail}));
+    return [h('div', {className: 'choices'},
+      choice('Ajout rapide', 'Écris le titre, TMDB fait le reste (internet)', () => {
+        if (!navigator.onLine) return alert('Pas de connexion à internet.');
+        if (!getKey()) return alert('Clé API TMDB manquante. Ajoute-la tout en bas de l’onglet Données.');
+        nav.open('many');
+      }),
+      choice('Ajouter un film', 'Saisie à la main, sans internet', () => nav.open('manual')))];
+  }
+  if (entry.page === 'many') return quickView(query, call, async () => {
+    await setting('changed_at', Date.now());
+    resetFilms();
+    forgetImages();
+    await loadIndex();
+  });
+  if (entry.page === 'person') return [...await personPage(query, entry.id, id => nav.open('film', id)),
+    completion(() => autoPerson(entry.id))];
+  if (entry.page === 'complete') return completeView(query, id => nav.open('edit', id),
+    id => nav.open('personEdit', id));
   if (entry.tab === 'data') {
     const info = await dataPage();
-    return [...info.slice(0, 3), ...await stats(query, nav.refresh), ...info.slice(3)];
+    const key = h('input', {type: 'password', placeholder: 'Clé API TMDB', value: getKey(), autocomplete: 'off'});
+    const row = h('div', {className: 'keyrow'}, key, button('save', () => { setKey(key.value); alert(key.value.trim() ? 'Clé enregistrée sur cet iPhone.' : 'Clé supprimée.'); }, 'Enregistrer la clé'));
+    return [...info.slice(0, 4), ...await stats(query, nav.refresh), ...info.slice(4), row];
   }
   if (entry.tab === 'people') return peopleView(query, entry.view, id => nav.open('person', id));
   if (entry.tab === 'duel') return duelView(query, call,
     async () => { await setting('changed_at', Date.now()); resetFilms(); });
-  return filmsView(query, entry.view, id => nav.open('film', id), (ids, value, key) => change('bulk', {ids, value, key}), nav.refresh);
+  return filmsView(query, entry.view, id => nav.open('film', id));
 }
 
 async function saveFilm(entry) {
   try {
-    const film = await $('main').querySelector('form').read();
-    const id = await call('save', film);
+    const data = await $('main').querySelector('form').read();
+    const person = entry.page === 'personEdit';
+    const id = await call(person ? 'person' : 'save', data);
     await setting('changed_at', Date.now());
     resetFilms();
+    forgetImages();
     await loadIndex();
-    if (entry.page === 'edit') nav.back(); else nav.open('film', id);
+    if (person && id !== entry.id) { alert('Ce nom existait déjà : les deux fiches sont fusionnées.'); nav.open('person', id); }
+    else if (entry.page === 'manual') nav.open('film', id);
+    else nav.back();
   } catch (e) { alert('Enregistrement impossible : ' + e.message); }
+}
+
+async function removeFilm(id, title) {
+  if (!confirm(`Êtes-vous sûr de vouloir supprimer « ${title} » ?`)) return;
+  await change('delete', id);
+  nav.tab('films');
+}
+
+async function autoFilm(id) {
+  const film = (await loadFilms(query)).find(f => f.id === id);
+  const apply = async tmdbId => change('tmdbAdd', await completeFilm(film, tmdbId, query, putImage));
+  const known = (await query('SELECT tmdb_id FROM film WHERE id=?', [id]))[0][0];
+  if (known) return apply(known);
+  const found = await candidates(film.title, film.year);
+  if (!found.length) return alert('Aucun film trouvé sur TMDB.');
+  if (found.length === 1) return apply(found[0].id);
+  panel((box, close) => box.append(h('p', {textContent: 'Quel film ?'}), ...found.map(r => h('button', {className: 'result',
+    textContent: `${r.title} (${yearOf(r) ?? '?'})`, onclick: async () => { close(); try { await apply(r.id); } catch (e) { alert(e.message); } }}))));
+}
+
+// Sélection : ne traite que les films où il manque quelque chose.
+async function autoMany(ids) {
+  if (!navigator.onLine) return alert('Pas de connexion à internet.');
+  if (!getKey()) return alert('Clé API TMDB manquante. Ajoute-la tout en bas de l’onglet Données.');
+  const noPhoto = new Set((await query('SELECT name FROM person WHERE photo IS NULL')).map(r => r[0]));
+  const targets = (await loadFilms(query)).filter(f => ids.includes(f.id) && (!f.poster || !f.year
+    || [f.directors, f.actors, f.genres, f.countries].some(list => !list.length)
+    || [...f.directors, ...f.actors].some(n => noPhoto.has(n))));
+  if (!targets.length) return alert('Rien à compléter dans la sélection.');
+  stop();
+  const status = document.body.appendChild(h('div', {className: 'progress'}));
+  const skipped = [];
+  let done = 0;
+  for (const [i, film] of targets.entries()) {
+    status.textContent = `Complément ${i + 1} / ${targets.length} : ${film.title}`;
+    try {
+      let id = (await query('SELECT tmdb_id FROM film WHERE id=?', [film.id]))[0][0];
+      if (!id) {
+        const found = await candidates(film.title, film.year);
+        if (found.length !== 1) { skipped.push(film.title); continue; }
+        id = found[0].id;
+      }
+      await call('tmdbAdd', await completeFilm(film, id, query, putImage));
+      done++;
+    } catch (e) { alert(e.message); break; }
+  }
+  status.remove();
+  await setting('changed_at', Date.now());
+  resetFilms();
+  forgetImages();
+  await loadIndex();
+  alert(`${done} film(s) complété(s).` + (skipped.length ? ` À faire sur leur fiche (plusieurs résultats) : ${skipped.join(', ')}.` : ''));
+  nav.refresh();
+}
+
+async function autoPerson(id) {
+  const [[name, known]] = await query('SELECT name, tmdb_id FROM person WHERE id=?', [id]);
+  const tmdbId = known ?? (await tmdb('/search/person', {query: name})).results.find(r => fold(r.name) === fold(name))?.id;
+  if (!tmdbId) return alert('Personne introuvable sur TMDB.');
+  await change('personInfo', [await personInfo(name, tmdbId, putImage)]);
 }
 
 async function change(op, args, question) {
@@ -165,6 +270,7 @@ async function show(entry, back, forward) {
     if (current !== entry) return;
     $('main').replaceChildren(...nodes);
     scrollTo(0, entry.scroll);
+    paint();
   } catch (e) { $('main').textContent = 'Erreur : ' + e.message; }
 }
 
@@ -178,7 +284,9 @@ async function dataPage() {
       ? `Dernière sauvegarde : ${new Date(last).toLocaleDateString('fr-FR')}` : 'Jamais sauvegardé.')
       + (late ? ' Pense à exporter.' : '')}),
     h('div', {id: 'out'}),
-    h('p', {className: 'muted', textContent: 'En haut : flèche montante pour exporter, descendante pour importer donnees.sql et images.zip.'}),
+    h('button', {className: 'block', textContent: 'Compléter les infos manquantes',
+      onclick: () => nav.push({tab: 'data', page: 'complete', view: {}})}),
+    h('p', {className: 'muted', textContent: 'En haut : flèche montante pour sauvegarder, descendante pour restaurer.'}),
     h('p', {className: 'muted', textContent: 'Données et images : TMDB. Cette application n’est ni approuvée ni certifiée par TMDB.'})];
 }
 
@@ -190,13 +298,10 @@ async function prepare() {
   try {
     const {data, calc} = await call('dump');
     const day = new Date().toISOString().slice(0, 10);
-    const files = [
-      new File([data], `donnees-${day}.sql`, {type: 'text/plain'}),
-      new File([writeZip(await allImages())], `images-${day}.zip`, {type: 'application/zip'}),
-      new File([writeZip([{name: 'calcul.sql', data: new TextEncoder().encode(calc)}])], `calcul-${day}.zip`, {type: 'application/zip'}),
-    ];
-    out.replaceChildren(...files.map(f => h('button', {className: 'block', textContent: 'Partager ' + f.name,
-      onclick: () => share(f)})));
+    const bytes = new TextEncoder();
+    const file = new File([writeZip([{name: 'donnees.sql', data: bytes.encode(data)},
+      {name: 'calcul.sql', data: bytes.encode(calc)}, ...await allImages()])], `cinema-sauvegarde-${day}.zip`, {type: 'application/zip'});
+    out.replaceChildren(h('button', {className: 'block', textContent: 'Partager ' + file.name, onclick: () => share(file)}));
   } catch (e) { out.textContent = 'Export impossible : ' + e.message; }
 }
 
@@ -204,31 +309,38 @@ async function share(file) {
   try {
     if (navigator.canShare?.({files: [file]})) await navigator.share({files: [file]});
     else h('a', {href: URL.createObjectURL(file), download: file.name}).click();
-    if (file.name.startsWith('donnees')) await setting('last_export', Date.now());
+    if (file.name.startsWith('cinema-sauvegarde')) await setting('last_export', Date.now());
   } catch (e) { if (e.name !== 'AbortError') alert('Partage impossible : ' + e.message); }
 }
 
+// Accepte la sauvegarde unique, ou les anciens donnees.sql et images.zip.
 $('pick').onchange = async () => {
   const files = [...$('pick').files];
   $('pick').value = '';
-  const sql = files.find(f => /\.(sql|txt)$/i.test(f.name)), zip = files.find(f => /\.zip$/i.test(f.name));
-  if (!sql && !zip) return alert('Choisis donnees.sql et/ou images.zip.');
+  const sqlFile = files.find(f => /\.(sql|txt)$/i.test(f.name)), zip = files.find(f => /\.zip$/i.test(f.name));
+  if (!sqlFile && !zip) return alert('Choisis ta sauvegarde.');
   if (!confirm('Importer ? Le contenu actuel correspondant sera remplacé.')) return;
   $('main').textContent = 'Import en cours, ne ferme pas l’app…';
   try {
-    const images = zip && readZip(await zip.arrayBuffer());
-    if (images?.some(f => !/^(posters|people)\//.test(f.name))) throw new Error('Ce ZIP n’est pas images.zip');
-    if (sql) { await call('import', {sql: await sql.text()}); await setting('changed_at', Date.now()); }
-    if (images) await replaceImages(images);
+    const entries = zip ? readZip(await zip.arrayBuffer()) : [];
+    const inside = entries.find(f => f.name === 'donnees.sql');
+    const images = entries.filter(f => /^(posters|people)\//.test(f.name));
+    if (zip && !inside && !images.length) throw new Error('Ce ZIP n’est pas une sauvegarde Cinéma');
+    const sql = inside ? new TextDecoder().decode(inside.data) : await sqlFile?.text();
+    if (sql) { await call('import', {sql}); await setting('changed_at', Date.now()); }
+    if (images.length) await replaceImages(images);
     await loadIndex();
     resetFilms();
     forgetImages();
     duelState.slides = null;
+    stop();
     alert('Import terminé.');
   } catch (e) { alert('Import impossible : ' + e.message); }
   nav.refresh();
 };
 
+initSelection({films: () => loadFilms(query), titles: () => index.filter(x => x.page === 'film'), current: () => current,
+  home: () => nav.tab('films'), complete: autoMany, open: id => nav.open('film', id), apply: args => change('bulk', args)});
 // Sans cet écouteur, iOS n’affiche pas l’effet d’appui.
 document.addEventListener('touchstart', () => {}, {passive: true});
 nav.tab('films');

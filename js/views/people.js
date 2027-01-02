@@ -1,8 +1,6 @@
 import {h, marquee, picture, panel} from '../ui/dom.js';
 import {loadFilms, note, country, scrubber, favorites, marks as badges} from './films.js';
 export {favorites};
-import {putImage} from '../io/images.js';
-import {shrink, editor, allCountries} from './edit.js';
 
 export const peopleState = {role: 'director'};
 const ROLE = {director: 'Réalisateur', actor: 'Acteur'};
@@ -93,24 +91,13 @@ export async function personPage(query, id, openFilm) {
       h('b', {textContent: score == null ? 'non classé' : `${fixed(score)} (${rank}e)`}))),
     h('p', {textContent: 'Genre favori : ' + ([...count].filter(c => c[1] === most).map(c => c[0]).join(', ') || '–')}),
     h('h3', {textContent: 'Films'}),
-    h('div', {className: 'cast'}, ...films.map(f => {
+    h('div', {className: 'cast films-mini'}, ...films.map(f => {
       const poster = picture(f.poster, f.score == null ? 'bw' : '');
       poster.append(badges(f), h('span', {className: 'year', textContent: f.score == null ? '' : f.seen ?? 'Inc.'}),
         h('span', {className: 'low', textContent: note(f.score)}));
-      return h('div', {className: 'mini', onclick: () => openFilm(f.id)}, poster, marquee(f.year ? `${f.title} (${f.year})` : f.title));
+      const mini = h('div', {className: 'mini', onclick: () => openFilm(f.id)}, poster, marquee(f.year ? `${f.title} (${f.year})` : f.title));
+      mini.dataset.id = f.id;
+      return mini;
     }))];
 }
 
-export async function personEdit(query, id, save) {
-  const countries = (await query('SELECT code FROM person_country WHERE person_id=? ORDER BY position', [id])).map(r => r[0]);
-  const frequent = (await query('SELECT code FROM person_country GROUP BY code ORDER BY COUNT(*) DESC LIMIT 8')).map(r => r[0]);
-  const file = h('input', {type: 'file', accept: 'image/*'});
-  panel((box, close) => box.append(h('label', {}, 'Photo', file),
-    editor('Nationalités', countries, {pool: allCountries(), start: frequent, label: country, create: false, placeholder: 'Écris un pays…'}),
-    h('button', {className: 'opt on', textContent: 'Enregistrer', onclick: async () => {
-      let photo = null;
-      if (file.files[0]) await putImage(photo = `people/u${Date.now()}.jpg`, await shrink(file.files[0]));
-      close();
-      save({id, photo, countries});
-    }})));
-}

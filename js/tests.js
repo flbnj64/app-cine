@@ -33,6 +33,16 @@ const sure = duelResult([film(1, 70000, 0.15), film(2, 72000, 0.5)], 1, 2);
 test('Un film sûr bouge moins', sure.get(1).base - 70000 < 72000 - sure.get(2).base, true);
 test('0 bat 3,2 : il monte', duelResult([film(1, 0), film(2, 32000)], 1, 2).get(1).base > 0, true);
 test('10 perd : il descend', duelResult([film(1, 100000), film(2, 95000)], 2, 1).get(1).base < 100000, true);
+{
+  const many = Array.from({length: 81}, (_, i) => film(i + 1, 40000 + i * 100));
+  let seed = 7, up = 0, n = 0;
+  const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let i = 0; i < 20000; i++) {
+    const [a, b] = pickDuel(many, {random, history: new Map([[41, {won: true, upset: false, opp: 40}]])});
+    if (a.id === 41) { n++; if (b.base > a.base) up++; }
+  }
+  test('Après une victoire, adversaires surtout mieux notés', up / n > 0.7, true);
+}
 test('0 contre 0 jamais proposé', pickDuel([film(1, 0), film(2, 0)]), null);
 const lost = duelResult([film(1, 81000, 0.5), film(2, 76000, 0.5)], 2, 1);
 test('Surprise ancrée : plancher tenu', s.applyAnchors(new Map([...lost].map(([k, v]) => [k, v.base])), anchors).get(1) >= 80000, true);

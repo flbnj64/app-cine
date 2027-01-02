@@ -36,7 +36,15 @@ export async function duelView(query, call, saved) {
     const films = (await query('SELECT id, score_base, sigma FROM film WHERE score_base IS NOT NULL'))
       .map(([id, base, sigma]) => ({id, base, sigma: sigma ?? 0.25}));
     const shown = [...past.slice(0, 3).reverse(), ...duelState.slides.map(s => s.pair)];
-    const pair = pickDuel(films, {mode: duelState.mode, exclude: new Set(shown.slice(-3).flat()),
+    // Dernier résultat de chaque film (film_a = gagnant).
+    const history = new Map(), base = new Map(films.map(f => [f.id, f.base]));
+    for (const [a, b, undo] of await query('SELECT film_a, film_b, undo FROM duel ORDER BY id DESC LIMIT 500')) {
+      const before = new Map(JSON.parse(undo ?? '[]').map(x => [x[0], x[1]]));
+      const upset = (before.get(a) ?? base.get(a)) < (before.get(b) ?? base.get(b));
+      if (!history.has(a)) history.set(a, {won: true, upset, opp: b});
+      if (!history.has(b)) history.set(b, {won: false, upset, opp: a});
+    }
+    const pair = pickDuel(films, {history, mode: duelState.mode, exclude: new Set(shown.slice(-3).flat()),
       recent: new Set(shown.slice(-100).map(([a, b]) => a < b ? `${a}-${b}` : `${b}-${a}`))});
     if (!pair) return null;
     if (Math.random() < 0.5) pair.reverse();

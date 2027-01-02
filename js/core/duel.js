@@ -14,27 +14,36 @@ export function gain(a, b) { // a, b : {base, sigma}
   return (a.sigma ** 4 + b.sigma ** 4) / c2 * pdf(t) ** 2 / (cdf(t) * cdf(-t));
 }
 
+const BOOST = 4, RETRY = 1 / 3; // poids du sens attendu ; part des duels qui reprennent une surprise
 const SPREAD = 20; // écart type en places : 95 % des adversaires à ±40
 
 // films : [{id, base, sigma}] ; recent : paires déjà vues ; exclude : derniers films montrés
-export function pickDuel(films, {recent = new Set(), exclude = new Set(), mode = 'random', random = Math.random} = {}) {
+export function pickDuel(films, {recent = new Set(), exclude = new Set(), mode = 'random', history = new Map(), random = Math.random} = {}) {
   const ranked = [...films].sort((a, b) => b.base - a.base);
   const free = ranked.filter(f => !exclude.has(f.id)).map(f => ({f, r: random()}));
   // Aléatoire : tirage uniforme. Optimal : le film le plus incertain d’abord.
   free.sort((a, b) => (mode === 'optimal' ? b.f.sigma - a.f.sigma : 0) || a.r - b.r);
+  // En aléatoire, un duel sur trois environ reprend un film dont le dernier duel a surpris.
+  const byId = new Map(films.map(f => [f.id, f]));
+  if (mode === 'random' && random() < RETRY)
+    free.sort((a, b) => (history.get(b.f.id)?.upset ? 1 : 0) - (history.get(a.f.id)?.upset ? 1 : 0));
   for (const {f: focal} of free) {
+    // Après une victoire on vise plus haut, après une baisse plus bas.
+    const last = history.get(focal.id), other = byId.get(last?.opp)?.base ?? focal.base;
+    const favour = o => !last ? 1 : last.won ? (o.base > Math.max(focal.base, other) ? BOOST : 1)
+      : last.upset && o.base < Math.min(focal.base, other) ? BOOST : 1;
     const i = ranked.indexOf(focal);
     const near = ranked.map((o, j) => ({o, d: j - i})).filter(({o, d}) => d && !exclude.has(o.id)
       && !(o.base === focal.base && (o.base === 0 || o.base === TEN))
       && !recent.has(pairKey(o.id, focal.id)) && (mode !== 'optimal' || Math.abs(d) <= 2 * SPREAD));
     if (!near.length) continue;
-    if (mode === 'optimal') return [focal, near.reduce((m, x) => gain(focal, x.o) > gain(focal, m.o) ? x : m).o];
-    const weights = near.map(({d}) => Math.exp(-d * d / (2 * SPREAD ** 2)));
+    if (mode === 'optimal') return [focal, near.reduce((m, x) => gain(focal, x.o) * favour(x.o) > gain(focal, m.o) * favour(m.o) ? x : m).o];
+    const weights = near.map(({o, d}) => Math.exp(-d * d / (2 * SPREAD ** 2)) * favour(o));
     let at = random() * weights.reduce((x, y) => x + y, 0);
     const k = weights.findIndex(w => (at -= w) <= 0);
     return [focal, near[k < 0 ? near.length - 1 : k].o];
   }
-  return exclude.size ? pickDuel(films, {recent, mode, random}) : null;
+  return exclude.size ? pickDuel(films, {recent, mode, history, random}) : null;
 }
 
 /* Mise à jour de type Elo (TrueSkill amorti). Ordre respecté : les notes ne bougent pas.

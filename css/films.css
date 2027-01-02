@@ -99,3 +99,32 @@ main>p.muted{margin-left:10px}
 @media (prefers-reduced-motion:reduce){.films,.cast,form,.data,.tiles,.hero,.head,.growx,.growy,.curve *{animation:none}}
 svg.curve{width:100%;height:auto;stroke:none}svg.curve text{stroke:none}svg.curve .draw{stroke:#0a84ff}
 svg.donut{width:190px;height:190px;stroke-linecap:butt}
+[data-id]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.selecting .films .card,.selecting .mini{touch-action:pan-y}.selecting .line .num{touch-action:none;color:#0a84ff}
+.picked{outline:2px solid #0a84ff;outline-offset:1px}
+.picked .pic{position:relative}.picked .pic::after{content:'✓';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#0a84ff55;color:#fff;font:800 72px system-ui;text-shadow:0 2px 8px #000}
+.small .picked .pic::after,.mini.picked .pic::after{font-size:44px}
+.line.picked{background:#0a84ff33;outline:0}.line.picked .num{font-size:0}.line.picked .num::after{content:'✓';font:800 20px system-ui}
+.selbar{display:block}.selbar[hidden]{display:none}.selbar .extra{display:flex;gap:6px;flex-wrap:wrap}.selbar .extra button{font-size:13px;margin-bottom:6px;padding:6px 10px}.main-row{display:flex;gap:6px;align-items:center}.main-row span{flex:1;font-size:14px}.main-row button{min-height:40px}
+.add{float:right;padding:2px 12px;background:#3a3a3c}
+.todo{text-align:center}.todo .pic{height:52%;margin:0 auto 10px}
+.card,.mini{position:relative}
+.dots{position:absolute;top:3px;left:3px;z-index:2;width:26px;height:30px;padding:0;border-radius:8px;background:#000b;font:800 20px system-ui}
+.line .dots{position:static;width:24px;flex:none}.selecting .badges{left:32px}
+.picked.had{outline-color:#64d2ff}.picked.had .pic::after{background:#64d2ff99}.line.picked.had{background:#64d2ff40}.line.had .num::after{color:#64d2ff}
+.choices{display:grid;gap:14px;margin-top:20px}.choice{padding:24px 16px;text-align:left;background:#1c1c1e}.choice b{display:block;font-size:19px}.choice small{color:#8e8e93}
+.keyrow{display:flex;gap:8px;align-items:center;margin-top:20px}.keyrow input{flex:1;min-width:0;font:inherit;padding:9px 10px;border:0;border-radius:10px;background:#1c1c1e;color:#fff}.keyrow button{line-height:0;padding:9px}
+.result{display:flex;gap:10px;align-items:center;width:100%;text-align:left;padding:11px 0;border-bottom:1px solid #222;background:none;color:#fff;font-size:15px}
+.primary{background:#0a84ff}.primary:disabled{opacity:.4}
+.dim{position:relative;-webkit-mask-image:none;mask-image:none}.dim::before{content:'';position:absolute;inset:0;background:#0008}
+.pencil{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:88px;color:#fff}
+.frame{font:inherit;box-sizing:border-box;background:#1c1c1ecc;color:#fff;border:1.5px solid #0a84ff;border-radius:10px;padding:8px}
+.frame.title{display:block;width:100%;font-size:21px;font-weight:700;margin-bottom:6px}.frame.year{width:100px}.frame.grade{width:96px;font-size:22px;font-weight:700;text-align:center}
+.frame.seen{position:absolute;top:10px;right:14px;width:84px;z-index:1;text-align:right}
+form .head{margin-top:10px;border-left:0;padding-left:0;align-items:flex-end}
+.tile{position:relative;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;text-align:center}.tile.lifted{transform:scale(1.12);opacity:.8}
+.cross{position:absolute;top:-6px;right:-6px;width:22px;height:22px;padding:0;border-radius:50%;background:#ff453a;font-size:11px;z-index:1}
+.cast.edit .face{width:100%}.plus{border:1.5px dashed #8e8e93;background:none;font-size:28px;color:#8e8e93}.cast .plus{aspect-ratio:2/3;padding:0}
+.chips.edit{max-height:none;overflow:visible;padding-top:6px}.chips.edit .tile{background:#2c2c2e;border-radius:10px;padding:7px 14px 7px 10px}.chips.edit .plus{font-size:18px;padding:4px 16px}
+.danger{display:block;width:100%;margin-top:26px;background:#1c1c1e;color:#ff453a}
+.progress{position:fixed;left:12px;right:12px;top:40%;background:#2c2c2e;border-radius:14px;padding:18px;text-align:center;z-index:9}.main-row button{padding:8px 10px}
